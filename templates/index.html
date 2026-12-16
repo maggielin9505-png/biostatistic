@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f4f7">
+  <title>DoReMiSo | Biostatistics Analysis</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <section id="landing" class="landing-screen" aria-labelledby="landing-title">
+    <div class="landing-grain" aria-hidden="true"></div>
+    <div class="landing-stars" aria-hidden="true">
+      <span class="star star-one">✦</span>
+      <span class="star star-two">☆</span>
+      <span class="star star-three">✧</span>
+      <span class="star star-four">✦</span>
+      <span class="star star-five">✧</span>
+      <span class="star star-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span>
+      <span class="star star-note">♫</span>
+      <span class="dot-art dot-star landing-dot-star"></span>
+      <span class="dot-art dot-note landing-dot-note"><i class="dot-note-piece dot-note-stem"></i><i class="dot-note-piece dot-note-head"></i><i class="dot-note-piece dot-note-flag"></i></span>
+    </div>
+    <header class="landing-header">
+      <a class="landing-brand" href="/" aria-label="DoReMiSo 首頁">
+        <span class="landing-brand-mark">D</span>
+        <span><strong>DoReMiSo</strong><small>BIOSTATISTICS LAB</small></span>
+      </a>
+      <div class="landing-status"><span class="status-pulse"></span> PRIVATE ANALYSIS ENVIRONMENT</div>
+    </header>
+
+    <main class="landing-main">
+      <div class="landing-copy">
+        <div class="landing-kicker"><span>01</span> BIOSTATISTICS / INSIGHT ENGINE</div>
+        <h1 id="landing-title">Make Data<br>Make <span>Sense</span></h1>
+        <p class="landing-description">從原始資料到統計洞察，將繁複分析整理成清楚、可靠的研究線索。</p>
+        <div class="landing-capabilities">
+          <span><i>01</i> 資料整理</span>
+          <span><i>02</i> 統計檢定</span>
+          <span><i>03</i> 視覺探索</span>
+        </div>
+        <button id="enter-workspace" class="landing-cta" type="button">
+          <span>Start</span><span class="cta-arrow">✦</span>
+        </button>
+        <div class="landing-footnote"><span class="footnote-line"></span> CSV / EXCEL　·　SCI-PY　·　SEABORN</div>
+      </div>
+
+      <div class="landing-visual" aria-hidden="true">
+        <div class="visual-orbit orbit-outer"></div>
+        <div class="visual-orbit orbit-inner"></div>
+        <div class="visual-core">
+          <div class="core-sheen"></div>
+          <svg class="signal-wave" viewBox="0 0 360 170" fill="none">
+            <path d="M8 96H74L98 95L119 51L147 131L174 74L196 111L217 84L237 96H352" stroke="url(#wave)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M8 96H352" stroke="#C9D3DE" stroke-opacity=".13" stroke-width="1"/>
+            <defs><linearGradient id="wave" x1="8" y1="96" x2="352" y2="96" gradientUnits="userSpaceOnUse"><stop stop-color="#9E9CB5" stop-opacity=".2"/><stop offset=".48" stop-color="#F1E9EF"/><stop offset="1" stop-color="#D9A9C0"/></linearGradient></defs>
+          </svg>
+          <span class="core-caption">SIGNAL / 01</span>
+        </div>
+        <div class="visual-data data-a"><span>ANALYSIS ENGINE</span><strong>READY<span class="ready-dot"></span></strong></div>
+        <div class="visual-data data-b"><span>METHOD</span><strong>PRECISION FIRST</strong></div>
+        <div class="visual-index">MIST / LAB — 01</div>
+      </div>
+    </main>
+
+    <footer class="landing-footer">
+      <span>DoReMiSo　/　生物統計分析</span><span>資料留在你的工作階段記憶體</span><span>DESIGNED FOR RESEARCH</span>
+    </footer>
+  </section>
+
+  <div id="app-shell" class="app-shell" hidden>
+  <div class="workspace-decor" aria-hidden="true">
+    <span>✧</span><span>♫</span><span><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span><span>✦</span><span>♬</span><span>☆</span>
+    <span class="dot-art dot-star workspace-dot workspace-dot-one"></span><span class="dot-art dot-note workspace-dot workspace-dot-two"><i class="dot-note-piece dot-note-stem"></i><i class="dot-note-piece dot-note-head"></i><i class="dot-note-piece dot-note-flag"></i></span>
+  </div>
+  <aside class="sidebar">
+    <a class="brand" href="/">
+      <span class="brand-mark">D</span>
+      <span><strong>DoReMiSo</strong><small>生物統計分析</small></span>
+    </a>
+    <div class="sidebar-section">
+      <span class="eyebrow">WORKSPACE</span>
+      <button class="nav-link active" data-panel="data-panel"><span>01</span> 資料整理</button>
+      <button class="nav-link" data-panel="descriptive-panel"><span>02</span> 描述統計</button>
+      <button class="nav-link" data-panel="tests-panel"><span>03</span> 假設檢定</button>
+      <button class="nav-link" data-panel="correlation-panel"><span>04</span> 相關分析</button>
+      <button class="nav-link" data-panel="charts-panel"><span>05</span> Seaborn 繪圖</button>
+      <button class="nav-link" data-panel="report-panel"><span>06</span> 交接報告</button>
+    </div>
+    <div class="sidebar-note">
+      <span class="status-dot"></span>
+      <span>資料僅於工作階段記憶體處理</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <span class="eyebrow">BIOSTATISTICS WORKSPACE</span>
+        <div class="breadcrumb">分析工作區 <span>/</span> <strong id="breadcrumb-current">資料整理</strong></div>
+      </div>
+      <div class="topbar-actions">
+        <div id="dataset-indicator" class="dataset-indicator">尚未載入資料</div>
+        <button id="return-home" class="return-home" type="button"><span>↖</span> 起始畫面</button>
+      </div>
+    </header>
+
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <section id="data-panel" class="panel active-panel">
+      <div class="page-heading">
+        <div><h1>資料整理 <span class="heading-english">Data Preparation</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1>
+          <p>上傳一份資料，檢視欄位與缺失狀況，再開始分析。</p></div>
+        <span class="heading-decoration">◌</span>
+      </div>
+      <div class="upload-card card">
+        <div class="upload-icon">↑</div>
+        <div class="upload-copy"><h2>匯入資料檔案</h2><p>支援 CSV、Excel（.xlsx、.xls），最多 200 MB。</p></div>
+        <label class="button button-outline file-button">選擇檔案<input id="file-input" type="file" accept=".csv,.xlsx,.xls"></label>
+        <button id="example-button" class="button button-soft">載入範例</button>
+        <div id="upload-filename" class="upload-filename">尚未選擇檔案</div>
+        <div id="sheet-row" class="sheet-row" hidden><label for="sheet-select">Excel 工作表</label><select id="sheet-select"></select></div>
+        <button id="upload-button" class="button button-primary" disabled>載入資料</button>
+      </div>
+
+      <div id="data-content" class="data-content" hidden>
+        <div class="section-heading"><div><span class="eyebrow">OVERVIEW</span><h2>資料概覽</h2></div>
+          <a id="download-data" class="button button-outline" href="#">下載整理後 CSV</a></div>
+        <div id="dataset-metrics" class="metrics-grid"></div>
+          <section id="smart-analysis-card" class="card smart-analysis-card" hidden>
+            <div class="card-heading">
+              <div><h2>資料自動分析</h2><p>載入資料後自動挑選可用的檢定方法並產生摘要圖表。</p></div>
+              <button id="smart-analysis-refresh" class="button button-outline" type="button">一鍵自動分析</button>
+            </div>
+            <div id="smart-analysis-status" class="empty-state" role="status">正在分析資料…</div>
+            <div id="smart-analysis-results" hidden>
+              <div class="smart-result-section"><h3>數值欄位摘要</h3><div id="smart-numeric-summary" class="table-wrap"></div></div>
+              <div class="smart-result-section"><h3>類別欄位摘要</h3><div id="smart-categorical-summary" class="table-wrap"></div></div>
+              <div class="smart-result-section"><h3>自動選擇的檢定</h3><div id="smart-test-results" class="table-wrap"></div></div>
+              <div class="smart-result-section smart-chart-section">
+                <div><h3>自動產生的圖表</h3><p id="smart-chart-description"></p></div>
+                <div id="smart-chart-status" class="empty-state"></div>
+                <img id="smart-chart-image" alt="自動分析產生的圖表" hidden>
+                <button id="smart-chart-edit" class="button button-outline" type="button" disabled>手動調整圖表</button>
+              </div>
+              <div id="smart-analysis-cautions" class="result-note"></div>
+            </div>
+          </section>
+        <div class="card table-card"><div class="card-heading"><div><h3>缺失值檢查</h3><p>自動辨識每個欄位的缺失數量與比例。</p></div></div>
+          <div id="missing-table" class="table-wrap"></div></div>
+        <div class="card cleaning-card">
+          <div class="card-heading"><div><h3>處理缺失值</h3><p>處理後資料會用於後續分析，可隨時重新上傳原始檔案。</p></div></div>
+          <div class="form-grid clean-grid">
+            <label>處理方式<select id="clean-method"><option value="keep">保留原狀</option><option value="drop_rows">刪除含缺失值的列</option><option value="drop_columns">刪除含缺失值的欄</option><option value="mean">平均數補值（數值欄）</option><option value="median">中位數補值（數值欄）</option><option value="mode">眾數補值</option><option value="constant">指定常數補值</option></select></label>
+            <label>套用欄位 <select id="clean-columns" multiple size="4"></select><small>不選欄位代表套用所有欄位。</small></label>
+            <label id="constant-wrap" hidden>補值常數<input id="constant-value" type="text" value="未提供"></label>
+            <button id="clean-button" class="button button-primary">套用處理</button>
+          </div>
+        </div>
+        <div class="card table-card"><div class="card-heading"><div><h3>資料預覽</h3><p>顯示前 100 列。</p></div></div><div id="preview-table" class="table-wrap"></div></div>
+      </div>
+    </section>
+
+    <section id="descriptive-panel" class="panel">
+      <div class="page-heading"><div><h1>描述統計 <span class="heading-english">Descriptive Statistics</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>快速了解數值與類別欄位的分布概況。</p></div></div>
+      <div class="card"><div class="card-heading"><div><h2>描述統計摘要</h2><p>數值欄位提供平均數、標準差、四分位數等摘要；類別欄位顯示次數與比例。</p></div><button class="button button-primary" data-analysis="descriptive">一鍵自動分析</button></div><div id="descriptive-results" class="results"></div></div>
+    </section>
+
+    <section id="tests-panel" class="panel">
+      <div class="page-heading"><div><h1>假設檢定 <span class="heading-english">Hypothesis Testing</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>根據研究問題選擇檢定，並確認資料符合相應假設。</p></div><button id="tests-auto-button" class="button button-primary" type="button">自動選擇檢定並分析</button></div>
+      <div id="tests-auto-results" class="card" hidden><div class="card-heading"><div><h2>自動選擇的檢定</h2><p>依資料欄位型態探索適用的組間差異與類別關聯。</p></div></div><div id="tests-auto-table" class="table-wrap"></div><div id="tests-auto-cautions" class="result-note"></div></div>
+      <div class="subnav"><button class="subnav-button active" data-test="ttest-form">t 檢定</button><button class="subnav-button" data-test="anova-form">ANOVA</button><button class="subnav-button" data-test="chi-form">卡方檢定</button></div>
+      <div id="ttest-form" class="card test-form active-test">
+        <div class="card-heading"><div><h2>t 檢定</h2><p>獨立樣本預設採 Welch；成對檢定以同列觀測值配對。</p></div></div>
+        <div class="form-grid">
+          <label>檢定形式<select id="ttest-type"><option value="independent">獨立樣本</option><option value="paired">成對樣本</option></select></label>
+          <label class="independent-only">分組欄位<select id="ttest-group"></select></label>
+          <label class="independent-only">數值欄位<select id="ttest-value"></select></label>
+          <label class="independent-only">比較組別（選兩組）<select id="ttest-groups" multiple size="4"></select></label>
+          <label class="paired-only" hidden>第一個測量欄位<select id="ttest-first"></select></label>
+          <label class="paired-only" hidden>第二個測量欄位<select id="ttest-second"></select></label>
+          <label>對立假設<select id="ttest-alternative"><option value="two-sided">雙尾：不相等</option><option value="greater">單尾：第一組較大</option><option value="less">單尾：第一組較小</option></select></label>
+          <label class="check-label independent-only"><input id="ttest-equal-var" type="checkbox"> 假設變異數相等（Student；未勾選為 Welch）</label>
+          <button class="button button-primary" data-analysis="t-test">執行 t 檢定</button>
+        </div><div id="ttest-results" class="results"></div>
+      </div>
+      <div id="anova-form" class="card test-form">
+        <div class="card-heading"><div><h2>單因子 ANOVA</h2><p>比較兩組以上的平均數；Welch ANOVA 不假設各組變異數相等。</p></div></div>
+        <div class="form-grid"><label>分組欄位<select id="anova-group"></select></label><label>數值欄位<select id="anova-value"></select></label>
+          <label class="check-label"><input id="anova-equal-var" type="checkbox" checked> 假設各組變異數相等</label>
+          <button class="button button-primary" data-analysis="anova">執行 ANOVA</button></div><div id="anova-results" class="results"></div>
+      </div>
+      <div id="chi-form" class="card test-form">
+        <div class="card-heading"><div><h2>卡方獨立性檢定</h2><p>檢定兩個類別變項是否具有關聯；同時提供預期次數與 Cramér's V。</p></div></div>
+        <div class="form-grid"><label>變項一<select id="chi-first"></select></label><label>變項二<select id="chi-second"></select></label>
+          <label class="check-label"><input id="chi-correction" type="checkbox" checked> 2×2 表使用 Yates 連續性校正</label>
+          <button class="button button-primary" data-analysis="chi-square">執行卡方檢定</button></div><div id="chi-results" class="results"></div>
+      </div>
+    </section>
+
+    <section id="correlation-panel" class="panel">
+      <div class="page-heading"><div><h1>相關分析 <span class="heading-english">Correlation Analysis</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>比較數值變項之間的 Pearson、Spearman 或 Kendall 相關。</p></div><button id="correlation-auto-button" class="button button-primary" type="button">一鍵自動分析</button></div>
+      <div class="card">
+        <div class="form-grid"><label>相關係數<select id="correlation-method"><option value="pearson">Pearson</option><option value="spearman">Spearman</option><option value="kendall">Kendall</option></select></label>
+          <label>分析欄位<select id="correlation-columns" multiple size="6"></select><small>至少選擇兩個數值欄位；不選則使用所有數值欄位。</small></label>
+          <button class="button button-primary" data-analysis="correlation">執行相關分析</button></div><div id="correlation-results" class="results"></div>
+      </div>
+    </section>
+
+    <section id="charts-panel" class="panel">
+      <div class="page-heading"><div><h1>圖表繪製 <span class="heading-english">Seaborn Charts</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19 6 2 11-1 16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>調整圖表、字型、座標軸與色彩，並下載 PNG 或 SVG。</p></div><button id="chart-auto-button" class="button button-primary" type="button">自動選擇圖表</button></div>
+      <div class="card">
+        <div class="form-grid chart-grid">
+          <label>圖表類型<select id="chart-type"><option value="scatter">散佈圖</option><option value="histogram">直方圖</option><option value="box">箱形圖</option><option value="violin">小提琴圖</option><option value="bar">長條圖</option><option value="count">類別次數圖</option><option value="heatmap">相關熱圖</option></select></label>
+          <label id="chart-x-wrap">X 軸<select id="chart-x"></select></label><label id="chart-y-wrap">Y 軸<select id="chart-y"></select></label>
+          <label id="chart-hue-wrap">顏色分組<select id="chart-hue"></select></label>
+          <label>Seaborn 配色<select id="chart-palette"><option value="morandi">莫蘭迪（加強彩度）</option><option value="deep">Deep</option><option value="muted">Muted</option><option value="pastel">Pastel</option><option value="Set2">Set2</option><option value="Set3">Set3</option><option value="colorblind">Colorblind</option><option value="husl">HUSL</option></select></label>
+          <label id="chart-bins-wrap" hidden>直方圖分箱數<input id="chart-bins" type="number" min="5" max="100" value="30"></label>
+          <label id="chart-kde-wrap" class="check-label" hidden><input id="chart-kde" type="checkbox"> 疊加 KDE 密度曲線</label>
+        </div>
+        <details class="settings-details"><summary>進階外觀與座標軸調整</summary>
+          <div class="form-grid chart-grid settings-grid">
+            <label id="chart-columns-wrap" hidden>熱圖欄位<select id="chart-columns" multiple size="5"></select><small>可複選數值欄位。</small></label>
+            <label>圖表標題<input id="chart-title" type="text" value="分析圖表"></label>
+            <label>X 軸標籤<input id="chart-x-label" type="text"></label><label>Y 軸標籤<input id="chart-y-label" type="text"></label>
+            <label>字型<input id="chart-font" type="text" value="Microsoft JhengHei"><small>可輸入系統已安裝的字型名稱。</small></label>
+            <label>字級<input id="chart-font-size" type="number" min="8" max="28" value="12"></label>
+            <label>圖寬（英吋）<input id="chart-width" type="number" min="4" max="16" value="8"></label>
+            <label>圖高（英吋）<input id="chart-height" type="number" min="3" max="12" value="5"></label>
+            <label>X 軸刻度旋轉角度<input id="chart-rotation" type="number" min="0" max="90" value="0"></label>
+            <label>X 軸下限<input id="chart-x-min" type="number" step="any" placeholder="自動"></label><label>X 軸上限<input id="chart-x-max" type="number" step="any" placeholder="自動"></label><label>X 軸刻度間距<input id="chart-x-step" type="number" min="0" step="any" placeholder="自動"></label>
+            <label>Y 軸下限<input id="chart-y-min" type="number" step="any" placeholder="自動"></label><label>Y 軸上限<input id="chart-y-max" type="number" step="any" placeholder="自動"></label><label>Y 軸刻度間距<input id="chart-y-step" type="number" min="0" step="any" placeholder="自動"></label>
+          </div>
+          <div class="color-settings"><label class="check-label"><input id="custom-colors-toggle" type="checkbox"> 自訂色彩</label><div id="custom-colors" class="color-pickers" hidden>
+            <label>色彩 1<input type="color" value="#B86689"></label><label>色彩 2<input type="color" value="#D8B3C5"></label><label>色彩 3<input type="color" value="#976B85"></label><label>色彩 4<input type="color" value="#899AAF"></label>
+          </div></div>
+        </details>
+        <button id="render-chart" class="button button-primary">產生圖表</button>
+        <div id="chart-result" class="chart-result" hidden><img id="chart-image" alt="Seaborn 統計圖表"><div class="download-row"><a id="download-png" class="button button-outline" download="biostat_plot.png">下載 PNG（300 dpi）</a><a id="download-svg" class="button button-outline" download="biostat_plot.svg">下載 SVG</a></div></div>
+      </div>
+    </section>
+
+    <section id="report-panel" class="panel">
+      <div class="page-heading"><div><h1>交接報告 <span class="heading-english">Handoff Report</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>選擇要交接的分析內容，匯出 Word 或 PDF。</p></div></div>
+      <div class="card report-card">
+        <div class="card-heading"><div><h2>報告內容</h2><p>各分析區會分段呈現統計數據、對應圖表與白話判讀；報告不會附上原始個人資料列。</p></div><div class="report-selection-actions"><button id="report-select-all" class="button button-outline" type="button">全選</button><button id="report-select-none" class="button button-outline" type="button">清除</button></div></div>
+        <div class="report-options">
+          <label><input type="checkbox" name="report-section" value="overview" checked> 資料概覽</label>
+          <label><input type="checkbox" name="report-section" value="missing" checked> 缺失值檢查</label>
+          <label><input type="checkbox" name="report-section" value="descriptive" checked> 描述統計</label>
+          <label><input type="checkbox" name="report-section" value="automatic" checked> 自動檢定與探索結果</label>
+          <label><input type="checkbox" name="report-section" value="manual_tests" checked> 手動執行的假設檢定</label>
+          <label><input type="checkbox" name="report-section" value="correlation" checked> 相關分析</label>
+          <label><input type="checkbox" name="report-section" value="charts" checked> 已產生的圖表</label>
+        </div>
+        <div class="form-grid report-settings">
+          <label>報告名稱<input id="report-title" type="text" maxlength="100" value="生物統計分析交接報告"></label>
+          <label>匯出格式<select id="report-format"><option value="docx">Word（.docx）</option><option value="pdf">PDF（.pdf）</option></select></label>
+        </div>
+        <button id="export-report" class="button button-primary" type="button" disabled>產生交接報告</button>
+        <p id="report-status" class="empty-state" role="status">請先載入資料，再選擇要輸出的分析內容。</p>
+      </div>
+    </section>
+
+    <footer>DoReMiSo 生物統計分析 <span>・</span> 分析結果需配合研究設計與檢定假設解讀。</footer>
+  </main>
+  </div>
+  <div id="magic-effects" aria-hidden="true"></div>
+</body>
+</html>

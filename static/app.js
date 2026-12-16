@@ -1,0 +1,849 @@
+(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+  const fileInput = $("#file-input");
+  const magicEffects = $("#magic-effects");
+  const sessionId = localStorage.getItem("biostat-session") || createSessionId();
+  localStorage.setItem("biostat-session", sessionId);
+  const landing = $("#landing");
+  const appShell = $("#app-shell");
+  let latestData = null;
+  let analysisCache = createAnalysisCache();
+  let chartUrl = null;
+  let smartChartUrl = null;
+  let smartChartSpec = null;
+  let smartAnalysisSequence = 0;
+  let landingTimer = null;
+  let tactileTimer = null;
+
+  function createSessionId() {
+    return window.crypto && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `session-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  function createAnalysisCache() {
+    return { automatic: null, descriptive: null, manualTests: [], correlation: null, chart: null };
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[character]);
+  }
+
+  function displayValue(value) {
+    if (value === null || value === undefined || value === "") return "—";
+    if (typeof value === "number") return Number.isInteger(value) ? String(value) : value.toPrecision(5).replace(/\.?0+$/, "");
+    return String(value);
+  }
+
+  function notify(message, success = false) {
+    const notice = $("#notice");
+    notice.textContent = message;
+    notice.classList.toggle("success", success);
+    notice.hidden = false;
+    window.clearTimeout(notify.timeout);
+    notify.timeout = window.setTimeout(() => { notice.hidden = true; }, success ? 3500 : 6500);
+  }
+
+  async function api(url, options = {}) {
+    const response = await fetch(url, options);
+    const contentType = response.headers.get("content-type") || "";
+    const result = contentType.includes("application/json") ? await response.json() : await response.blob();
+    if (!response.ok) throw new Error(result.error || `伺服器回應 ${response.status}`);
+    return result;
+  }
+
+  function jsonOptions(body) {
+    return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("無法讀取圖表影像，請重新產生圖表後再匯出。"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function showWorkspace() {
+    window.clearTimeout(landingTimer);
+    landing.classList.add("landing-exit");
+    landingTimer = window.setTimeout(() => {
+      landing.hidden = true;
+      landing.classList.remove("landing-exit");
+      appShell.hidden = false;
+      appShell.classList.add("workspace-enter");
+      window.setTimeout(() => appShell.classList.remove("workspace-enter"), 450);
+    }, 420);
+  }
+
+  function showLanding() {
+    window.clearTimeout(landingTimer);
+    appShell.hidden = true;
+    landing.hidden = false;
+    landing.classList.remove("landing-exit");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function spawnMagicEffect(x, y) {
+    const burst = document.createElement("span");
+    burst.className = "magic-burst";
+    burst.style.left = `${x}px`;
+    burst.style.top = `${y}px`;
+    const particles = [
+      ["✦", -24, -23],
+      ["✧", 25, -19],
+      ["♫", 32, 7],
+      ["✧", 15, 30],
+      ["✦", -30, 12],
+    ];
+    particles.forEach(([symbol, xOffset, yOffset], index) => {
+      const particle = document.createElement("span");
+      particle.className = `magic-particle magic-particle-${index + 1}`;
+      particle.textContent = symbol;
+      particle.style.setProperty("--spark-x", `${xOffset}px`);
+      particle.style.setProperty("--spark-y", `${yOffset}px`);
+      burst.append(particle);
+    });
+    magicEffects.append(burst);
+    window.setTimeout(() => burst.remove(), 750);
+  }
+
+  function tactileFeedback(target, event) {
+    if (typeof navigator.vibrate === "function") navigator.vibrate(10);
+
+    const matchedControl = target instanceof Element
+      ? target.closest("button, a, input, select, summary, [role='button'], .file-button")
+      : null;
+    const control = matchedControl?.closest(".file-button") || matchedControl;
+    if (control) {
+      control.classList.remove("tactile-press");
+      void control.offsetWidth;
+      control.classList.add("tactile-press");
+      window.setTimeout(() => control.classList.remove("tactile-press"), 180);
+    }
+
+    document.body.classList.remove("tactile-flash");
+    void document.body.offsetWidth;
+    document.body.classList.add("tactile-flash");
+    window.clearTimeout(tactileTimer);
+    tactileTimer = window.setTimeout(() => document.body.classList.remove("tactile-flash"), 180);
+
+    const bounds = control?.getBoundingClientRect();
+    const x = event.type === "pointerdown"
+      ? event.clientX
+      : bounds ? bounds.left + bounds.width / 2 : window.innerWidth / 2;
+    const y = event.type === "pointerdown"
+      ? event.clientY
+      : bounds ? bounds.top + bounds.height / 2 : window.innerHeight / 2;
+    spawnMagicEffect(x, y);
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      tactileFeedback(event.target, event);
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (event.target instanceof Element
+      && event.target.closest("button, a, input, select, summary, [role='button'], .file-button")) {
+      tactileFeedback(event.target, event);
+    }
+  }, { passive: true });
+
+  $("#enter-workspace").addEventListener("click", showWorkspace);
+  $("#return-home").addEventListener("click", showLanding);
+
+  function renderTable(container, rows, columns) {
+    if (!rows || rows.length === 0) {
+      container.innerHTML = '<div class="empty-state">沒有可顯示的資料。</div>';
+      return;
+    }
+    const keys = columns || Object.keys(rows[0]);
+    container.innerHTML = `<table><thead><tr>${keys.map((key) => `<th>${escapeHtml(key)}</th>`).join("")}</tr></thead><tbody>${
+      rows.map((row) => `<tr>${keys.map((key) => `<td>${escapeHtml(displayValue(row[key]))}</td>`).join("")}</tr>`).join("")
+    }</tbody></table>`;
+  }
+
+  function renderMatrix(container, matrix) {
+    const rows = matrix.index.map((name, rowIndex) => {
+      const row = { 變項: name };
+      matrix.columns.forEach((column, colIndex) => { row[column] = matrix.data[rowIndex][colIndex]; });
+      return row;
+    });
+    renderTable(container, rows);
+  }
+
+  function resultMetrics(result, labels) {
+    return `<div class="result-grid">${labels.map(([key, label]) =>
+      `<div class="result-box"><span>${escapeHtml(label)}</span><strong>${escapeHtml(displayValue(result[key]))}</strong></div>`
+    ).join("")}</div>`;
+  }
+
+  function significance(pvalue) {
+    if (pvalue === null || pvalue === undefined) return "";
+    return `<div class="result-note">${Number(pvalue) < 0.05
+      ? "在 α = 0.05 下，結果達統計顯著。"
+      : "在 α = 0.05 下，結果未達統計顯著。"} 請搭配研究設計及檢定假設解讀。</div>`;
+  }
+
+  function setOptions(element, values, placeholder, preserve = false) {
+    const previous = preserve ? Array.from(element.selectedOptions).map((option) => option.value) : [];
+    const multiple = element.multiple;
+    element.replaceChildren();
+    if (!multiple && placeholder) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = placeholder;
+      element.append(option);
+    }
+    values.forEach((value) => {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = String(value);
+      option.selected = previous.includes(option.value);
+      element.append(option);
+    });
+    if (!multiple && !element.value && values.length) element.selectedIndex = placeholder ? 1 : 0;
+  }
+
+  function selectedValues(element) {
+    return Array.from(element.selectedOptions).map((option) => option.value);
+  }
+
+  function updateGroupChoices() {
+    if (!latestData) return;
+    const group = $("#ttest-group").value;
+    const column = latestData.column_names.indexOf(group);
+    if (column < 0) return setOptions($("#ttest-groups"), []);
+    const groups = [...new Set(latestData.preview.map((row) => row[group]).filter((value) => value !== null).map(String))];
+    setOptions($("#ttest-groups"), groups, null, true);
+    if (!selectedValues($("#ttest-groups")).length) {
+      Array.from($("#ttest-groups").options).slice(0, 2).forEach((option) => { option.selected = true; });
+    }
+  }
+
+  function populateFields(info) {
+    const categorical = info.categorical_columns;
+    const numeric = info.numeric_columns;
+    const all = info.column_names;
+    for (const id of ["#ttest-group", "#anova-group"]) setOptions($(id), categorical, "選擇欄位");
+    for (const id of ["#ttest-value", "#anova-value", "#ttest-first", "#ttest-second"]) {
+      setOptions($(id), numeric, "選擇數值欄位");
+    }
+    setOptions($("#chi-first"), all, "選擇欄位");
+    setOptions($("#chi-second"), all, "選擇欄位");
+    if (all.length > 1) $("#chi-second").selectedIndex = 2;
+    setOptions($("#correlation-columns"), numeric, null, true);
+    setOptions($("#chart-x"), numeric.length ? numeric : all, "選擇欄位");
+    setOptions($("#chart-y"), numeric, "選擇欄位");
+    setOptions($("#chart-hue"), ["不分組", ...categorical], null);
+    setOptions($("#clean-columns"), all, null, true);
+    if (numeric.length > 1) $("#ttest-second").value = numeric[1];
+    updateGroupChoices();
+    updateChartFields();
+    $("#chart-x-label").value = $("#chart-x").value;
+    $("#chart-y-label").value = $("#chart-y").value;
+  }
+
+  function renderDataset(info) {
+    latestData = info;
+    analysisCache = createAnalysisCache();
+    $("#data-content").hidden = false;
+    $("#export-report").disabled = false;
+    $("#report-status").textContent = "已載入資料，可選擇輸出內容並產生交接報告。";
+    $("#dataset-indicator").textContent = `${info.rows.toLocaleString()} 列 · ${info.columns} 欄`;
+    $("#dataset-indicator").classList.add("loaded");
+    $("#dataset-metrics").innerHTML = [
+      ["資料列數", info.rows.toLocaleString(), "sage"],
+      ["欄位數", info.columns, "blue"],
+      ["缺失儲存格", info.missing.reduce((sum, item) => sum + item.count, 0).toLocaleString(), "rose"],
+    ].map(([label, value, tone]) => `<div class="metric-card ${tone}"><span>${label}</span><strong>${value}</strong></div>`).join("");
+    if (!info.missing.length) {
+      $("#missing-table").innerHTML = '<div class="empty-state">目前資料沒有辨識到缺失值。</div>';
+    } else {
+      renderTable($("#missing-table"), info.missing.map((item) => ({
+        欄位: item.column, 缺失數: item.count, "缺失比例 (%)": item.percent,
+      })));
+    }
+    renderTable($("#preview-table"), info.preview, info.column_names);
+    $("#download-data").href = `/api/data/${encodeURIComponent(sessionId)}/download`;
+    populateFields(info);
+    $("#smart-analysis-card").hidden = false;
+    runSmartAnalysis();
+  }
+
+  async function runSmartAnalysis() {
+    const sequence = ++smartAnalysisSequence;
+    const refreshButton = $("#smart-analysis-refresh");
+    const status = $("#smart-analysis-status");
+    const results = $("#smart-analysis-results");
+    const chartImage = $("#smart-chart-image");
+    refreshButton.disabled = true;
+    status.hidden = false;
+    status.textContent = "正在自動檢視欄位、選擇可用分析並產生摘要…";
+    results.hidden = true;
+    smartChartSpec = null;
+    if (smartChartUrl) URL.revokeObjectURL(smartChartUrl);
+    smartChartUrl = null;
+    chartImage.hidden = true;
+    chartImage.removeAttribute("src");
+    $("#smart-chart-description").textContent = "";
+    $("#smart-chart-status").textContent = "";
+    $("#smart-chart-edit").disabled = true;
+
+    try {
+      const analysis = await api("/api/analysis/automatic", jsonOptions({ session_id: sessionId }));
+      if (sequence !== smartAnalysisSequence) return;
+      analysisCache.automatic = analysis;
+
+      renderTable($("#smart-numeric-summary"), analysis.numeric_summary);
+      renderTable($("#smart-categorical-summary"), analysis.categorical_summary);
+      renderTable($("#smart-test-results"), analysis.tests);
+      $("#smart-analysis-cautions").textContent = analysis.cautions.join(" ");
+      results.hidden = false;
+      status.textContent = `分析完成：已自動執行 ${analysis.tests.length} 項適用分析。`;
+
+      smartChartSpec = analysis.chart;
+      const chartImage = $("#smart-chart-image");
+      const chartStatus = $("#smart-chart-status");
+      const editButton = $("#smart-chart-edit");
+      if (!smartChartSpec) {
+        chartImage.hidden = true;
+        editButton.disabled = true;
+        chartStatus.textContent = "目前資料欄位不足以自動產生合適圖表；可前往繪圖區自行選擇。";
+        return analysis;
+      }
+
+      $("#smart-chart-description").textContent = smartChartSpec.description;
+      chartStatus.textContent = "正在產生圖表…";
+      editButton.disabled = true;
+      try {
+        const chart = await api("/api/plot", jsonOptions({
+          session_id: sessionId,
+          ...smartChartSpec,
+          palette: "morandi",
+          font_family: $("#chart-font").value,
+          format: "png",
+        }));
+        if (sequence !== smartAnalysisSequence) return;
+        if (smartChartUrl) URL.revokeObjectURL(smartChartUrl);
+        smartChartUrl = URL.createObjectURL(chart);
+        analysisCache.chart = {
+          title: smartChartSpec.title,
+          caption: smartChartSpec.description,
+          blob: chart,
+        };
+        chartImage.src = smartChartUrl;
+        chartImage.hidden = false;
+        chartStatus.textContent = "";
+        editButton.disabled = false;
+      } catch (error) {
+        if (sequence !== smartAnalysisSequence) return;
+        chartImage.hidden = true;
+        chartStatus.textContent = `自動圖表未能產生：${error.message}`;
+      }
+    } catch (error) {
+      if (sequence !== smartAnalysisSequence) return;
+      status.textContent = `自動分析失敗：${error.message}`;
+      return null;
+    } finally {
+      if (sequence === smartAnalysisSequence) refreshButton.disabled = false;
+    }
+    return analysisCache.automatic;
+  }
+
+  $("#smart-analysis-refresh").addEventListener("click", runSmartAnalysis);
+  $("#smart-chart-edit").addEventListener("click", () => {
+    if (!smartChartSpec) return;
+    $("#chart-type").value = smartChartSpec.chart_type;
+    updateChartFields();
+    if (smartChartSpec.x) $("#chart-x").value = smartChartSpec.x;
+    if (smartChartSpec.y) $("#chart-y").value = smartChartSpec.y;
+    if (smartChartSpec.columns) {
+      const selectedColumns = new Set(smartChartSpec.columns);
+      Array.from($("#chart-columns").options).forEach((option) => {
+        option.selected = selectedColumns.has(option.value);
+      });
+    }
+    $("#chart-title").value = smartChartSpec.title;
+    $("#chart-x-label").value = smartChartSpec.x_label || "";
+    $("#chart-y-label").value = smartChartSpec.y_label || "";
+    $(".settings-details").open = true;
+    $(".nav-link[data-panel='charts-panel']").click();
+    $("#chart-type").scrollIntoView({ behavior: "smooth", block: "center" });
+    notify("已帶入自動分析的圖表設定，可再調整外觀與座標軸。", true);
+  });
+
+  async function loadWorkbookSheets(file) {
+    const formData = new FormData();
+    formData.append("file", file);
+    const result = await api("/api/workbook/sheets", { method: "POST", body: formData });
+    const sheetRow = $("#sheet-row");
+    sheetRow.hidden = !result.sheets.length;
+    if (result.sheets.length) setOptions($("#sheet-select"), result.sheets, null);
+  }
+
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files[0];
+    $("#upload-filename").textContent = file ? file.name : "尚未選擇檔案";
+    $("#upload-button").disabled = !file;
+    $("#sheet-row").hidden = true;
+    if (file && /\.(xlsx|xls)$/i.test(file.name)) {
+      try { await loadWorkbookSheets(file); } catch (error) { notify(error.message); }
+    }
+  });
+
+  $("#upload-button").addEventListener("click", async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("session_id", sessionId);
+    if (!$("#sheet-row").hidden) formData.append("sheet", $("#sheet-select").value);
+    $("#upload-button").disabled = true;
+    try {
+      const info = await api("/api/data", { method: "POST", body: formData });
+      localStorage.setItem("biostat-session", info.session_id);
+      renderDataset(info);
+      notify("資料載入完成。", true);
+    } catch (error) { notify(error.message); } finally { $("#upload-button").disabled = false; }
+  });
+
+  $("#example-button").addEventListener("click", async () => {
+    try {
+      const info = await api("/api/example", jsonOptions({ session_id: sessionId }));
+      renderDataset(info);
+      notify("範例資料已載入。", true);
+    } catch (error) { notify(error.message); }
+  });
+
+  $("#clean-method").addEventListener("change", () => {
+    $("#constant-wrap").hidden = $("#clean-method").value !== "constant";
+  });
+
+  $("#clean-button").addEventListener("click", async () => {
+    try {
+      const info = await api("/api/data/clean", jsonOptions({
+        session_id: sessionId,
+        method: $("#clean-method").value,
+        columns: selectedValues($("#clean-columns")),
+        value: $("#constant-value").value,
+      }));
+      renderDataset({ ...latestData, ...info });
+      notify("缺失值處理完成，分析將使用更新後的資料。", true);
+    } catch (error) { notify(error.message); }
+  });
+
+  $("#ttest-type").addEventListener("change", () => {
+    const paired = $("#ttest-type").value === "paired";
+    $$(".independent-only").forEach((element) => { element.hidden = paired; });
+    $$(".paired-only").forEach((element) => { element.hidden = !paired; });
+  });
+  $("#ttest-group").addEventListener("change", updateGroupChoices);
+  $$(".subnav-button").forEach((button) => button.addEventListener("click", () => {
+    $$(".subnav-button").forEach((item) => item.classList.toggle("active", item === button));
+    $$(".test-form").forEach((form) => form.classList.toggle("active-test", form.id === button.dataset.test));
+  }));
+  $$(".nav-link").forEach((button) => button.addEventListener("click", () => {
+    $$(".nav-link").forEach((item) => item.classList.toggle("active", item === button));
+    $$(".panel").forEach((panel) => panel.classList.toggle("active-panel", panel.id === button.dataset.panel));
+    $("#breadcrumb-current").textContent = button.textContent.trim().replace(/^\d+\s*/, "");
+  }));
+
+  async function runAnalysis(analysis, overrides = {}) {
+    const body = { session_id: sessionId };
+    if (analysis === "t-test") {
+      body.test_type = $("#ttest-type").value;
+      body.alternative = $("#ttest-alternative").value;
+      if (body.test_type === "paired") {
+        body.first = $("#ttest-first").value;
+        body.second = $("#ttest-second").value;
+      } else {
+        body.group = $("#ttest-group").value;
+        body.value = $("#ttest-value").value;
+        body.groups = selectedValues($("#ttest-groups"));
+        body.equal_var = $("#ttest-equal-var").checked;
+      }
+    } else if (analysis === "anova") {
+      body.group = $("#anova-group").value;
+      body.value = $("#anova-value").value;
+      body.equal_var = $("#anova-equal-var").checked;
+    } else if (analysis === "chi-square") {
+      body.first = $("#chi-first").value;
+      body.second = $("#chi-second").value;
+      body.correction = $("#chi-correction").checked;
+    } else if (analysis === "correlation") {
+      body.method = $("#correlation-method").value;
+      body.columns = selectedValues($("#correlation-columns"));
+    }
+    Object.assign(body, overrides);
+
+    const result = await api(`/api/analysis/${analysis}`, jsonOptions(body));
+    if (analysis === "descriptive") {
+      analysisCache.descriptive = result;
+    } else if (analysis === "correlation") {
+      analysisCache.correlation = result;
+    } else {
+      const testName = analysis === "t-test"
+        ? `t 檢定：${body.test_type === "paired" ? `${body.first} × ${body.second}` : `${body.group} × ${body.value}`}`
+        : analysis === "anova"
+          ? `ANOVA：${body.group} × ${body.value}`
+          : `卡方檢定：${body.first} × ${body.second}`;
+      analysisCache.manualTests.push({ name: testName, result });
+    }
+    if (analysis === "descriptive") {
+      const target = $("#descriptive-results");
+      target.replaceChildren();
+      if (result.numeric.length) {
+        target.insertAdjacentHTML("beforeend", '<div class="result-section"><h3>數值欄位</h3></div>');
+        renderTable(target.lastElementChild, result.numeric);
+      }
+      result.categorical.forEach((entry) => {
+        const section = document.createElement("div");
+        section.className = "result-section";
+        section.innerHTML = `<h3>${escapeHtml(entry.column)}</h3><div class="table-wrap"></div>`;
+        target.append(section);
+        renderTable(section.querySelector(".table-wrap"), entry.summary);
+      });
+      if (!result.numeric.length && !result.categorical.length) target.innerHTML = '<div class="empty-state">沒有可分析的欄位。</div>';
+      return;
+    }
+    if (analysis === "correlation") {
+      const target = $("#correlation-results");
+      target.innerHTML = '<div class="result-section"><h3>相關係數矩陣</h3><div class="table-wrap" id="correlation-matrix"></div></div><div class="result-section"><h3>成對檢定</h3><div class="table-wrap" id="correlation-tests"></div></div><div class="result-note">p 值為未校正的成對檢定結果；大量比較時請考慮多重比較校正。</div>';
+      renderMatrix($("#correlation-matrix"), result.matrix);
+      renderTable($("#correlation-tests"), result.tests);
+      return;
+    }
+
+    const target = $(`#${analysis === "t-test" ? "ttest" : analysis === "anova" ? "anova" : "chi"}-results`);
+    const labels = analysis === "t-test"
+      ? [["statistic", "t 統計量"], ["df", "自由度"], ["pvalue", "p 值"]]
+      : analysis === "anova"
+        ? [["statistic", "F 統計量"], ["df", "自由度（分子, 分母）"], ["pvalue", "p 值"]]
+        : [["statistic", "卡方統計量"], ["df", "自由度"], ["pvalue", "p 值"]];
+    let markup = resultMetrics(result, labels) + significance(result.pvalue);
+    if (analysis === "t-test") {
+      markup += `<div class="result-note">平均差（第一組／欄位 − 第二組／欄位）：${escapeHtml(displayValue(result.mean_difference))}　·　有效樣本數：${escapeHtml(displayValue(result.n ?? `${result.n1}、${result.n2}`))}</div>`;
+    } else if (analysis === "anova") {
+      markup += `<div class="result-section"><h3>各組摘要</h3><div class="table-wrap" id="group-summary"></div></div>`;
+    } else {
+      markup += resultMetrics({ cramers_v: result.cramers_v }, [["cramers_v", "Cramér's V"]]);
+      markup += '<div class="result-section"><h3>觀察次數</h3><div class="table-wrap" id="observed-table"></div></div><div class="result-section"><h3>預期次數</h3><div class="table-wrap" id="expected-table"></div></div>';
+      markup += '<div class="result-note">若多數預期次數小於 5，請審慎解讀 Pearson 卡方近似。</div>';
+    }
+    target.innerHTML = markup;
+    if (analysis === "anova") renderTable($("#group-summary"), result.group_summary);
+    if (analysis === "chi-square") {
+      renderMatrix($("#observed-table"), result.observed);
+      renderMatrix($("#expected-table"), result.expected);
+    }
+  }
+
+  $$("[data-analysis]").forEach((button) => button.addEventListener("click", async () => {
+    button.disabled = true;
+    try { await runAnalysis(button.dataset.analysis); } catch (error) { notify(error.message); } finally { button.disabled = false; }
+  }));
+
+  $("#tests-auto-button").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const analysis = analysisCache.automatic || await runSmartAnalysis();
+      if (!analysis) throw new Error("自動分析尚未完成，請稍後再試。");
+      const tests = analysis.tests.filter((item) => item["分析方法"] !== "Pearson 相關");
+      renderTable($("#tests-auto-table"), tests);
+      $("#tests-auto-cautions").textContent = analysis.cautions.join(" ");
+      $("#tests-auto-results").hidden = false;
+      notify(`已自動完成 ${tests.length} 項適用的假設檢定。`, true);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $("#correlation-auto-button").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      if (!latestData) throw new Error("請先載入資料。");
+      $("#correlation-method").value = "pearson";
+      await runAnalysis("correlation", {
+        method: "pearson",
+        columns: latestData.numeric_columns,
+      });
+      notify("已使用所有數值欄位自動完成 Pearson 相關分析。", true);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $("#chart-auto-button").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      if (!latestData) throw new Error("請先載入資料。");
+      const analysis = analysisCache.automatic || await runSmartAnalysis();
+      if (!analysis) throw new Error("自動分析尚未完成，請稍後再試。");
+      const spec = analysis.chart;
+      if (!spec) throw new Error("目前欄位不足以自動選擇合適圖表，請使用下方設定手動選擇。");
+      $("#chart-type").value = spec.chart_type;
+      updateChartFields();
+      if (spec.x) $("#chart-x").value = spec.x;
+      if (spec.y) $("#chart-y").value = spec.y;
+      if (spec.columns) {
+        const selectedColumns = new Set(spec.columns);
+        Array.from($("#chart-columns").options).forEach((option) => {
+          option.selected = selectedColumns.has(option.value);
+        });
+      }
+      $("#chart-title").value = spec.title;
+      $("#chart-x-label").value = spec.x_label || "";
+      $("#chart-y-label").value = spec.y_label || "";
+      $("#chart-palette").value = "morandi";
+      $(".settings-details").open = true;
+      $("#render-chart").click();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  function updateChartFields() {
+    const chartType = $("#chart-type").value;
+    const heatmap = chartType === "heatmap";
+    const histogram = chartType === "histogram";
+    const countPlot = chartType === "count";
+    $("#chart-x-wrap").hidden = heatmap;
+    $("#chart-y-wrap").hidden = heatmap || histogram || countPlot;
+    $("#chart-hue-wrap").hidden = heatmap;
+    $("#chart-columns-wrap").hidden = !heatmap;
+    $("#chart-bins-wrap").hidden = !histogram;
+    $("#chart-kde-wrap").hidden = !histogram;
+    if (!latestData) return;
+    const numeric = latestData.numeric_columns;
+    const categorical = latestData.categorical_columns;
+    const categoryPlot = ["box", "violin", "bar", "count"].includes(chartType);
+    const xOptions = categoryPlot && categorical.length ? categorical : numeric;
+    const previousX = $("#chart-x").value;
+    const previousY = $("#chart-y").value;
+    setOptions($("#chart-x"), chartType === "heatmap" ? [] : xOptions, "選擇欄位");
+    setOptions($("#chart-y"), numeric, "選擇數值欄位");
+    setOptions($("#chart-columns"), numeric, null, true);
+    if (heatmap && !selectedValues($("#chart-columns")).length) {
+      Array.from($("#chart-columns").options).slice(0, 12).forEach((option) => { option.selected = true; });
+    }
+    if (xOptions.includes(previousX)) $("#chart-x").value = previousX;
+    if (numeric.includes(previousY) && previousY !== $("#chart-x").value) $("#chart-y").value = previousY;
+    if (["scatter", "box", "violin", "bar"].includes(chartType) && $("#chart-y").value === $("#chart-x").value) {
+      const alternativeY = numeric.find((column) => column !== $("#chart-x").value);
+      if (alternativeY) $("#chart-y").value = alternativeY;
+    }
+    const hueOptions = categorical.filter((column) => column !== $("#chart-x").value);
+    setOptions($("#chart-hue"), ["不分組", ...hueOptions], null);
+  }
+
+  $("#chart-type").addEventListener("change", updateChartFields);
+  $("#chart-x").addEventListener("change", () => {
+    if (!latestData) return;
+    const hueOptions = latestData.categorical_columns.filter((column) => column !== $("#chart-x").value);
+    setOptions($("#chart-hue"), ["不分組", ...hueOptions], null);
+    $("#chart-x-label").value = $("#chart-x").value;
+    if ($("#chart-y").value === $("#chart-x").value && latestData.numeric_columns.length > 1) {
+      $("#chart-y").value = latestData.numeric_columns.find((column) => column !== $("#chart-x").value);
+    }
+  });
+  $("#chart-y").addEventListener("change", () => { $("#chart-y-label").value = $("#chart-y").value; });
+  $("#custom-colors-toggle").addEventListener("change", () => {
+    $("#custom-colors").hidden = !$("#custom-colors-toggle").checked;
+  });
+
+  function optionalNumber(id) {
+    const value = $(id).value;
+    return value === "" ? null : Number(value);
+  }
+
+  $("#render-chart").addEventListener("click", async () => {
+    const button = $("#render-chart");
+    button.disabled = true;
+    try {
+      const colors = $("#custom-colors-toggle").checked
+        ? $$("#custom-colors input[type=color]").map((input) => input.value) : null;
+      const body = {
+        session_id: sessionId,
+        chart_type: $("#chart-type").value,
+        columns: $("#chart-type").value === "heatmap" ? selectedValues($("#chart-columns")) : null,
+        x: $("#chart-x").value,
+        y: $("#chart-y").value,
+        hue: $("#chart-hue").value === "不分組" ? null : $("#chart-hue").value,
+        palette: $("#chart-palette").value,
+        colors,
+        title: $("#chart-title").value,
+        x_label: $("#chart-x-label").value,
+        y_label: $("#chart-y-label").value,
+        font_family: $("#chart-font").value,
+        font_size: Number($("#chart-font-size").value),
+        width: Number($("#chart-width").value),
+        height: Number($("#chart-height").value),
+        rotation: Number($("#chart-rotation").value),
+        x_min: optionalNumber("#chart-x-min"),
+        x_max: optionalNumber("#chart-x-max"),
+        x_step: optionalNumber("#chart-x-step"),
+        y_min: optionalNumber("#chart-y-min"),
+        y_max: optionalNumber("#chart-y-max"),
+        y_step: optionalNumber("#chart-y-step"),
+        bins: Number($("#chart-bins").value),
+        kde: $("#chart-kde").checked,
+        format: "png",
+      };
+      const blob = await api("/api/plot", jsonOptions(body));
+      analysisCache.chart = {
+        title: body.title || "分析圖表",
+        caption: `${body.chart_type} ・ ${body.x || (body.columns || []).join("、")}`,
+        blob,
+      };
+      if (chartUrl) URL.revokeObjectURL(chartUrl);
+      chartUrl = URL.createObjectURL(blob);
+      $("#chart-image").src = chartUrl;
+      $("#download-png").href = chartUrl;
+      $("#download-svg").href = chartUrl;
+      $("#chart-result").hidden = false;
+      $("#download-png").onclick = async (event) => {
+        event.preventDefault();
+        await downloadChart({ ...body, format: "png" }, "biostat_plot.png");
+      };
+      $("#download-svg").onclick = async (event) => {
+        event.preventDefault();
+        await downloadChart({ ...body, format: "svg" }, "biostat_plot.svg");
+      };
+      notify("圖表已產生，可下載 PNG 或 SVG。", true);
+    } catch (error) { notify(error.message); } finally { button.disabled = false; }
+  });
+
+  async function downloadChart(body, filename) {
+    try {
+      const blob = await api("/api/plot", jsonOptions(body));
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) { notify(error.message); }
+  }
+
+  function selectedReportSections() {
+    return $$("input[name='report-section']:checked").map((input) => input.value);
+  }
+
+  function updateReportButton() {
+    $("#export-report").disabled = !latestData || selectedReportSections().length === 0;
+  }
+
+  $("#report-select-all").addEventListener("click", () => {
+    $$("input[name='report-section']").forEach((input) => { input.checked = true; });
+    updateReportButton();
+  });
+  $("#report-select-none").addEventListener("click", () => {
+    $$("input[name='report-section']").forEach((input) => { input.checked = false; });
+    updateReportButton();
+  });
+  $$("input[name='report-section']").forEach((input) => {
+    input.addEventListener("change", updateReportButton);
+  });
+
+  $("#export-report").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const status = $("#report-status");
+    const sections = selectedReportSections();
+    button.disabled = true;
+    status.textContent = "正在整理所選結果並產生交接報告…";
+    try {
+      if (!latestData) throw new Error("請先載入資料。");
+      if (!sections.length) throw new Error("請至少選擇一項報告內容。");
+
+      if ((sections.includes("automatic") || sections.includes("charts")) && !analysisCache.automatic) {
+        const analysis = await runSmartAnalysis();
+        if (!analysis) throw new Error("自動分析未能完成，請確認資料後重試。");
+      }
+      if (
+        sections.includes("charts")
+        && !analysisCache.chart
+        && analysisCache.automatic
+        && analysisCache.automatic.chart
+      ) {
+        const spec = analysisCache.automatic.chart;
+        const blob = await api("/api/plot", jsonOptions({
+          session_id: sessionId,
+          ...spec,
+          palette: "morandi",
+          font_family: $("#chart-font").value,
+          format: "png",
+        }));
+        analysisCache.chart = { title: spec.title, caption: spec.description, blob };
+      }
+      if (sections.includes("descriptive") && !analysisCache.descriptive) {
+        await runAnalysis("descriptive");
+      }
+      if (sections.includes("correlation") && !analysisCache.correlation) {
+        if (latestData.numeric_columns.length >= 2) {
+          await runAnalysis("correlation", {
+            method: "pearson",
+            columns: latestData.numeric_columns,
+          });
+        } else {
+          analysisCache.correlation = {
+            matrix: null,
+            tests: [],
+            note: "至少需要兩個數值欄位才能執行相關分析。",
+          };
+        }
+      }
+
+      const charts = analysisCache.chart
+        ? [{
+          title: analysisCache.chart.title,
+          caption: analysisCache.chart.caption,
+          image: await blobToDataUrl(analysisCache.chart.blob),
+        }]
+        : [];
+      const format = $("#report-format").value;
+      const report = await api("/api/report/export", jsonOptions({
+        session_id: sessionId,
+        format,
+        title: $("#report-title").value,
+        source: latestData.source,
+        sections,
+        results: {
+          automatic: analysisCache.automatic,
+          descriptive: analysisCache.descriptive,
+          manual_tests: analysisCache.manualTests,
+          correlation: analysisCache.correlation,
+          charts,
+        },
+      }));
+      const url = URL.createObjectURL(report);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `DoReMiSo_交接報告.${format}`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = `交接報告已產生（${format.toUpperCase()}），包含 ${sections.length} 個所選項目。`;
+      notify("交接報告已下載。", true);
+    } catch (error) {
+      status.textContent = `報告產生失敗：${error.message}`;
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+      updateReportButton();
+    }
+  });
+})();

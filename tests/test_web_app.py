@@ -1,0 +1,350 @@
+import base64
+import io
+
+import pytest
+from docx import Document
+
+from web_app import DATASETS, app
+
+
+@pytest.fixture()
+def client():
+    app.config.update(TESTING=True)
+    DATASETS.clear()
+    with app.test_client() as test_client:
+        yield test_client
+    DATASETS.clear()
+
+
+def load_example(client):
+    response = client.post("/api/example", json={"session_id": "test-session"})
+    assert response.status_code == 200
+    return response.get_json()
+
+
+def test_html_homepage_serves_the_site(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "DoReMiSo" in html
+    assert b"DoReiMiSo" not in response.data
+    assert b"Seaborn" in response.data
+    assert b'id="landing"' in response.data
+    assert b'class="landing-stars"' in response.data
+    assert response.data.count(b'class="outline-butterfly"') == 8
+    assert response.data.count(b'class="heading-butterfly"') == 6
+    assert b'data-panel="report-panel"' in response.data
+    assert b'id="tests-auto-button"' in response.data
+    assert b'id="correlation-auto-button"' in response.data
+    assert b'id="chart-auto-button"' in response.data
+    assert b'value="manual_tests"' in response.data
+    assert '<div class="page-heading"><div><span class="eyebrow">' not in html
+    assert response.data.count(b'class="dot-art dot-star') == 2
+    assert response.data.count(b'class="dot-art dot-note') == 2
+    assert b'class="dot-note-piece dot-note-stem"' in response.data
+    assert "🦋".encode() not in response.data
+    assert b'class="workspace-decor"' in response.data
+    assert b'id="magic-effects"' in response.data
+    assert b'id="app-shell" class="app-shell" hidden' in response.data
+    assert "資料整理 <span class=\"heading-english\">Data Preparation</span>" in html
+    assert "描述統計 <span class=\"heading-english\">Descriptive Statistics</span>" in html
+    assert "假設檢定 <span class=\"heading-english\">Hypothesis Testing</span>" in html
+    assert "相關分析 <span class=\"heading-english\">Correlation Analysis</span>" in html
+    assert "圖表繪製 <span class=\"heading-english\">Seaborn Charts</span>" in html
+    assert b"Make Data" in response.data
+    assert b"Sense" in response.data
+    assert b">Start</span>" in response.data
+    assert 'class="cta-arrow">✦'.encode() in response.data
+
+
+def test_upload_missing_value_handling_and_csv_download(client):
+    response = client.post(
+        "/api/data",
+        data={
+            "session_id": "upload-session",
+            "file": (io.BytesIO(b"group,value\nA,1\nA,\nB,4\nB,6\n"), "study.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    assert response.get_json()["missing"] == [{"column": "value", "count": 1, "percent": 25.0}]
+
+    cleaned = client.post(
+        "/api/data/clean",
+        json={"session_id": "upload-session", "method": "mean", "columns": ["value"]},
+    )
+    assert cleaned.status_code == 200
+    assert cleaned.get_json()["missing"] == []
+
+    download = client.get("/api/data/upload-session/download")
+    assert download.status_code == 200
+    assert b"value" in download.data
+
+
+def test_example_supports_t_test_and_welch_anova(client):
+    load_example(client)
+    t_test = client.post(
+        "/api/analysis/t-test",
+        json={
+            "session_id": "test-session",
+            "test_type": "independent",
+            "group": "組別",
+            "value": "治療後",
+            "groups": ["對照", "治療"],
+        },
+    )
+    assert t_test.status_code == 200
+    assert 0 <= t_test.get_json()["pvalue"] <= 1
+
+    anova = client.post(
+        "/api/analysis/anova",
+        json={"session_id": "test-session", "group": "組別", "value": "治療後", "equal_var": False},
+    )
+    assert anova.status_code == 200
+    assert anova.get_json()["groups"] == 2
+
+
+def test_categorical_tests_and_descriptive_analysis(client):
+    load_example(client)
+    chi_square = client.post(
+        "/api/analysis/chi-square",
+        json={"session_id": "test-session", "first": "組別", "second": "性別"},
+    )
+    assert chi_square.status_code == 200
+    assert "cramers_v" in chi_square.get_json()
+
+    correlation = client.post(
+        "/api/analysis/correlation",
+        json={"session_id": "test-session", "method": "spearman", "columns": ["治療前", "治療後"]},
+    )
+    assert correlation.status_code == 200
+    assert len(correlation.get_json()["tests"]) == 1
+
+    descriptive = client.post("/api/analysis/descriptive", json={"session_id": "test-session"})
+    assert descriptive.status_code == 200
+    assert descriptive.get_json()["numeric"]
+
+
+def test_automatic_analysis_selects_tests_and_a_chart(client):
+    load_example(client)
+    response = client.post(
+        "/api/analysis/automatic",
+        json={"session_id": "test-session"},
+    )
+    assert response.status_code == 200
+    result = response.get_json()
+    methods = {item["分析方法"] for item in result["tests"]}
+    assert {"Welch t 檢定", "卡方獨立性檢定", "Pearson 相關"} <= methods
+    assert result["numeric_summary"]
+    assert result["categorical_summary"]
+    assert result["chart"]["chart_type"] == "box"
+    assert any("無法辨識配對" in caution for caution in result["cautions"])
+
+
+def test_count_plot_supports_categorical_only_chart(client):
+    load_example(client)
+    response = client.post(
+        "/api/plot",
+        json={
+            "session_id": "test-session",
+            "chart_type": "count",
+            "x": "組別",
+            "palette": "morandi",
+            "format": "png",
+        },
+    )
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+    assert response.data
+
+
+def test_automatic_analysis_uses_count_chart_for_categorical_data(client):
+    uploaded = client.post(
+        "/api/data",
+        data={
+            "session_id": "category-session",
+            "file": (io.BytesIO(b"group,site\nA,north\nA,south\nB,north\nB,south\nB,south\n"), "groups.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+    response = client.post(
+        "/api/analysis/automatic",
+        json={"session_id": "category-session"},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["chart"]["chart_type"] == "count"
+
+
+@pytest.mark.parametrize("file_format", ["docx", "pdf"])
+def test_report_export_uses_selected_sections(client, file_format):
+    load_example(client)
+    response = client.post(
+        "/api/report/export",
+        json={
+            "session_id": "test-session",
+            "format": file_format,
+            "title": "分析交接",
+            "sections": ["overview"],
+            "results": {},
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["Content-Disposition"].endswith(f".{file_format}")
+    if file_format == "docx":
+        assert response.mimetype == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        document = Document(io.BytesIO(response.data))
+        content = "\n".join(paragraph.text for paragraph in document.paragraphs)
+        content += "\n" + "\n".join(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+        assert "分析交接" in content
+        assert "資料概覽" in content
+        assert "交接提醒" in content
+        assert "缺失值檢查" not in content
+    else:
+        assert response.mimetype == "application/pdf"
+        assert response.data.startswith(b"%PDF-")
+        assert b"MSung-Light" in response.data
+
+
+def test_report_export_rejects_empty_or_unknown_sections(client):
+    load_example(client)
+    for sections in ([], ["unknown"]):
+        response = client.post(
+            "/api/report/export",
+            json={
+                "session_id": "test-session",
+                "format": "pdf",
+                "sections": sections,
+                "results": {},
+            },
+        )
+        assert response.status_code == 400
+        assert "報告內容" in response.get_json()["error"]
+
+
+def test_docx_report_embeds_selected_chart(client):
+    load_example(client)
+    plot = client.post(
+        "/api/plot",
+        json={
+            "session_id": "test-session",
+            "chart_type": "box",
+            "x": "組別",
+            "y": "治療後",
+            "format": "png",
+        },
+    )
+    assert plot.status_code == 200
+    response = client.post(
+        "/api/report/export",
+        json={
+            "session_id": "test-session",
+            "format": "docx",
+            "sections": ["charts"],
+            "results": {
+                "charts": [{
+                    "title": "組別比較圖",
+                    "caption": "自動產生圖表",
+                    "image": f"data:image/png;base64,{base64.b64encode(plot.data).decode('ascii')}",
+                }],
+            },
+        },
+    )
+    assert response.status_code == 200
+    document = Document(io.BytesIO(response.data))
+    assert len(document.inline_shapes) == 1
+    assert any(paragraph.text == "組別比較圖" for paragraph in document.paragraphs)
+
+
+@pytest.mark.parametrize("file_format", ["docx", "pdf"])
+def test_report_includes_section_interpretations_and_analysis_charts(client, file_format):
+    uploaded = client.post(
+        "/api/data",
+        data={
+            "session_id": "detailed-report-session",
+            "file": (
+                io.BytesIO(
+                    b"group,site,measure,baseline\n"
+                    b"A,north,10,8\n"
+                    b"A,south,12,9\n"
+                    b"A,north,,10\n"
+                    b"A,south,11,9\n"
+                    b"B,north,15,12\n"
+                    b"B,south,17,14\n"
+                    b"B,north,16,13\n"
+                    b"B,south,18,15\n"
+                ),
+                "study.csv",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+    session_id = "detailed-report-session"
+    automatic = client.post("/api/analysis/automatic", json={"session_id": session_id})
+    descriptive = client.post("/api/analysis/descriptive", json={"session_id": session_id})
+    correlation = client.post(
+        "/api/analysis/correlation",
+        json={"session_id": session_id, "method": "pearson"},
+    )
+    assert automatic.status_code == descriptive.status_code == correlation.status_code == 200
+
+    response = client.post(
+        "/api/report/export",
+        json={
+            "session_id": session_id,
+            "format": file_format,
+            "sections": ["missing", "descriptive", "automatic", "correlation"],
+            "results": {
+                "automatic": automatic.get_json(),
+                "descriptive": descriptive.get_json(),
+                "correlation": correlation.get_json(),
+            },
+        },
+    )
+    assert response.status_code == 200
+    if file_format == "docx":
+        document = Document(io.BytesIO(response.data))
+        content = "\n".join(paragraph.text for paragraph in document.paragraphs)
+        content += "\n" + "\n".join(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+        assert "描述統計判讀" in content
+        assert "自動選擇的檢定" in content
+        assert "相關係數熱圖" in content
+        assert "判讀：" in content
+        assert len(document.inline_shapes) >= 5
+    else:
+        assert response.data.startswith(b"%PDF-")
+        assert b"/Subtype /Image" in response.data
+
+
+@pytest.mark.parametrize(
+    ("image_format", "content_type"),
+    [("png", "image/png"), ("svg", "image/svg+xml")],
+)
+def test_seaborn_plot_download_formats(client, image_format, content_type):
+    load_example(client)
+    response = client.post(
+        "/api/plot",
+        json={
+            "session_id": "test-session",
+            "chart_type": "scatter",
+            "x": "治療前",
+            "y": "治療後",
+            "palette": "muted",
+            "format": image_format,
+            "font_family": "Microsoft JhengHei",
+        },
+    )
+    assert response.status_code == 200
+    assert response.mimetype == content_type
+    assert response.data
+
+
+def test_invalid_analysis_selection_returns_clear_error(client):
+    load_example(client)
+    response = client.post(
+        "/api/analysis/anova",
+        json={"session_id": "test-session", "group": "missing", "value": "治療後"},
+    )
+    assert response.status_code == 400
+    assert "欄位" in response.get_json()["error"]

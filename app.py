@@ -20,7 +20,7 @@ from statistics_utils import (
 )
 
 
-st.set_page_config(page_title="霧嶼｜生物統計分析", page_icon="◌", layout="wide")
+st.set_page_config(page_title="DoReMiSo | Biostatistics Analysis", page_icon="◌", layout="wide")
 
 MORANDI = {
     "background": "#F4F1EC",
@@ -414,7 +414,7 @@ def render_plots(data):
         plt.close(fig)
 
 
-st.title("霧嶼｜生物統計分析")
+st.title("DoReMiSo｜生物統計分析")
 st.markdown("以安靜的莫蘭迪色調，整理資料、完成常用統計檢定並輸出圖表。")
 
 with st.sidebar:
