@@ -21,7 +21,14 @@ py web_app.py
 
 ## GitHub 與部署
 
-此版本使用 Flask 後端，不適用 Streamlit Community Cloud 的 `app.py` 啟動方式。部署時請使用支援 Python Web 服務的主機，執行 `py web_app.py`（正式環境應使用 WSGI server）。
+此版本使用 Flask 後端，GitHub Pages 無法執行分析 API，也不適用 Streamlit Community Cloud 的 `app.py` 啟動方式。若要從其他電腦或網路存取，請部署到支援 Python Web 服務的平台，例如 Render：
+
+1. 將 GitHub 上的 `biostatistic` repository 連接到 Render，建立 Web Service。
+2. Build Command 設為 `pip install -r requirements.txt`。
+3. Start Command 設為 `gunicorn web_app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4`。
+4. 部署完成後，使用平台提供的 HTTPS 網址開啟網站。
+
+本機開發仍可執行 `py web_app.py`。目前上傳資料只保存在服務程序記憶體中，服務重啟後會清除；網站尚未加入登入或存取控制，請勿上傳可識別個人的敏感資料。
 
 ## 分析說明
 
