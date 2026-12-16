@@ -1,8 +1,8 @@
 # DoReMiSo｜生物統計分析
 
-採用粉銀金屬風格的繁體中文統計分析網站，包含分析工作台前的起始頁。提供 HTML／CSS／JavaScript 網頁介面與 Python／Flask 統計後端，支援 CSV、Excel（XLSX／XLS）、缺失值檢視與處理、描述統計、t 檢定、單因子 ANOVA、卡方獨立性檢定、相關分析，以及 Seaborn 圖表 PNG／SVG 匯出。五大分析區皆提供一鍵自動分析；第六區可勾選報告內容並匯出 Word（DOCX）或 PDF 交接報告。
+採用莫蘭迪色調的繁體中文生物統計分析網站。提供 Flask 網頁版與 Streamlit Cloud 工作台，支援 CSV、Excel（XLSX／XLS）、缺失值檢視與處理、描述統計、t 檢定、單因子 ANOVA、卡方獨立性檢定、相關分析，以及 Seaborn 圖表 PNG／SVG 匯出。Streamlit 工作台分為六區：資料整理、描述統計、假設檢定、相關分析、圖表繪製及報告輸出；報告可勾選內容並匯出 Word（DOCX）或 PDF。
 
-載入資料後，網站會自動整理欄位摘要、依資料型態執行可用的探索性檢定，並產生一張概覽圖。想調整圖表時，可按「手動調整圖表」前往繪圖區；完整設定預設收合，仍可調整圖型、配色、字型、尺寸及座標軸。
+Streamlit 工作台提供資料型態與缺失值檢查、自動探索性分析及推薦圖表。想調整圖表時，可展開「手動調整圖表」，設定圖型、配色、字型、字級、尺寸及座標軸。
 
 交接報告區可選擇資料概覽、缺失值、描述統計、自動檢定、手動執行的檢定、相關分析與已產生的圖表；全選可一次輸出完整報告。各分析區會分段包含統計數據、對應的 Seaborn 圖表及白話判讀；報告不含原始逐筆資料。
 
@@ -17,18 +17,33 @@ py -m pip install -r requirements.txt
 py web_app.py
 ```
 
-啟動後在瀏覽器開啟 `http://127.0.0.1:8000`。也可在首頁載入內建範例資料。舊版 Streamlit 介面仍可用 `py -m streamlit run app.py` 啟動。
+Flask 網站啟動後在瀏覽器開啟 `http://127.0.0.1:8000`。Streamlit 工作台則執行：
+
+```powershell
+py -m streamlit run app.py
+```
+
+兩種介面都可載入範例資料。
 
 ## GitHub 與部署
 
-此版本使用 Flask 後端，GitHub Pages 無法執行分析 API，也不適用 Streamlit Community Cloud 的 `app.py` 啟動方式。若要從其他電腦或網路存取，請部署到支援 Python Web 服務的平台，例如 Render：
+### Streamlit Community Cloud
+
+Streamlit 入口檔位於 repository 根目錄的 `app.py`。部署步驟：
+
+1. 到 [share.streamlit.io](https://share.streamlit.io/) 登入並連結 GitHub。
+2. 選擇 repository `maggielin9505-png/biostatistic`、分支 `main`。
+3. Main file path 填入 `app.py`，按下 Deploy。
+4. 部署成功後使用 Streamlit Cloud 提供的網址。之後推送到 `main` 的變更會觸發重新部署。
+
+本機也可執行 `py -m streamlit run app.py`。GitHub Pages 無法執行 Python 分析程式；若要部署 Flask 網站，可使用支援 Python Web Service 的平台，例如 Render：
 
 1. 將 GitHub 上的 `biostatistic` repository 連接到 Render，建立 Web Service。
 2. Build Command 設為 `pip install -r requirements.txt`。
 3. Start Command 設為 `gunicorn web_app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4`。
 4. 部署完成後，使用平台提供的 HTTPS 網址開啟網站。
 
-本機開發仍可執行 `py web_app.py`。目前上傳資料只保存在服務程序記憶體中，服務重啟後會清除；網站尚未加入登入或存取控制，請勿上傳可識別個人的敏感資料。
+Flask 本機開發仍可執行 `py web_app.py`。上傳資料只保存在目前服務程序的記憶體中，重啟後會清除；網站尚未加入登入或存取控制，請勿上傳可識別個人的敏感資料。
 
 ## 分析說明
 
