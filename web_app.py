@@ -206,15 +206,20 @@ def clean_data():
         session_id = body.get("session_id")
         data = get_dataset(session_id).copy()
         method = body.get("method", "keep")
-        columns = body.get("columns") or list(data.columns)
+        columns = body.get("columns")
+        if columns is None or columns == []:
+            columns = list(data.columns)
+        if not isinstance(columns, list):
+            raise ValueError("請以欄位清單指定缺失值處理範圍。")
         for column in columns:
             required_column(data, column)
         if method == "keep":
             pass
         elif method == "drop_rows":
-            data = data.dropna()
+            data = data.dropna(subset=columns)
         elif method == "drop_columns":
-            data = data.dropna(axis=1)
+            columns_to_drop = [column for column in columns if data[column].isna().any()]
+            data = data.drop(columns=columns_to_drop)
         elif method in ("mean", "median"):
             for column in columns:
                 if pd.api.types.is_numeric_dtype(data[column]):
@@ -237,6 +242,8 @@ def clean_data():
                 data[column] = data[column].fillna(fill_value)
         else:
             raise ValueError("不支援的缺失值處理方式。")
+        if data.empty or len(data.columns) == 0:
+            raise ValueError("處理後沒有剩餘資料，原資料未變更；請改選欄位或處理方式。")
         DATASETS[session_id] = data
         return jsonify(dataset_info(data, "處理後資料"))
     except (ValueError, TypeError, KeyError) as error:

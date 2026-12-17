@@ -36,6 +36,11 @@ def test_html_homepage_serves_the_site(client):
     assert b'data-panel="report-panel"' in response.data
     assert b'id="tests-auto-button"' in response.data
     assert b'id="correlation-auto-button"' in response.data
+    assert b'id="ttest-values" multiple' in response.data
+    assert b'id="ttest-paired-columns" multiple' in response.data
+    assert b'id="anova-values" multiple' in response.data
+    assert b'id="chi-columns" multiple' in response.data
+    assert b'id="correlation-columns" multiple' in response.data
     assert b'id="chart-auto-button"' in response.data
     assert b'value="manual_tests"' in response.data
     assert '<div class="page-heading"><div><span class="eyebrow">' not in html
@@ -79,6 +84,96 @@ def test_upload_missing_value_handling_and_csv_download(client):
     download = client.get("/api/data/upload-session/download")
     assert download.status_code == 200
     assert b"value" in download.data
+
+
+def test_drop_rows_only_uses_selected_columns_and_preserves_unrelated_missing_values(client):
+    uploaded = client.post(
+        "/api/data",
+        data={
+            "session_id": "selected-cleaning-session",
+            "file": (
+                io.BytesIO(
+                    b"group,outcome,unrelated\n"
+                    b"A,1,\n"
+                    b"A,,x\n"
+                    b"B,4,\n"
+                    b"B,6,y\n"
+                ),
+                "study.csv",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+
+    cleaned = client.post(
+        "/api/data/clean",
+        json={
+            "session_id": "selected-cleaning-session",
+            "method": "drop_rows",
+            "columns": ["outcome"],
+        },
+    )
+
+    assert cleaned.status_code == 200
+    assert cleaned.get_json()["rows"] == 3
+    assert [row["group"] for row in cleaned.get_json()["preview"]] == ["A", "B", "B"]
+    assert [row["unrelated"] for row in cleaned.get_json()["preview"]][:2] == [None, None]
+
+
+def test_drop_columns_only_drops_selected_missing_columns(client):
+    uploaded = client.post(
+        "/api/data",
+        data={
+            "session_id": "selected-column-cleaning-session",
+            "file": (
+                io.BytesIO(b"complete,selected,unselected\n1,x,\n2,,y\n3,z,z\n"),
+                "study.csv",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+
+    cleaned = client.post(
+        "/api/data/clean",
+        json={
+            "session_id": "selected-column-cleaning-session",
+            "method": "drop_columns",
+            "columns": ["selected"],
+        },
+    )
+
+    assert cleaned.status_code == 200
+    assert cleaned.get_json()["column_names"] == ["complete", "unselected"]
+    assert cleaned.get_json()["rows"] == 3
+
+
+def test_cleaning_that_would_remove_all_data_is_rejected_without_changing_dataset(client):
+    uploaded = client.post(
+        "/api/data",
+        data={
+            "session_id": "empty-cleaning-session",
+            "file": (io.BytesIO(b"group,value\nA,\nB,\n"), "study.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+
+    cleaned = client.post(
+        "/api/data/clean",
+        json={
+            "session_id": "empty-cleaning-session",
+            "method": "drop_rows",
+            "columns": ["value"],
+        },
+    )
+
+    assert cleaned.status_code == 400
+    assert "原資料未變更" in cleaned.get_json()["error"]
+    download = client.get("/api/data/empty-cleaning-session/download")
+    assert download.status_code == 200
+    assert b"A," in download.data and b"B," in download.data
 
 
 def test_example_supports_t_test_and_welch_anova(client):

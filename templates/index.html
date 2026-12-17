@@ -153,7 +153,7 @@
           <div class="card-heading"><div><h3>處理缺失值</h3><p>處理後資料會用於後續分析，可隨時重新上傳原始檔案。</p></div></div>
           <div class="form-grid clean-grid">
             <label>處理方式<select id="clean-method"><option value="keep">保留原狀</option><option value="drop_rows">刪除含缺失值的列</option><option value="drop_columns">刪除含缺失值的欄</option><option value="mean">平均數補值（數值欄）</option><option value="median">中位數補值（數值欄）</option><option value="mode">眾數補值</option><option value="constant">指定常數補值</option></select></label>
-            <label>套用欄位 <select id="clean-columns" multiple size="4"></select><small>不選欄位代表套用所有欄位。</small></label>
+            <label id="clean-columns-label">判斷欄位 <select id="clean-columns" multiple size="4"></select><small id="clean-columns-help">不選欄位代表套用所有欄位。多選時按住 Ctrl（Mac 按 Cmd）點選。</small></label>
             <label id="constant-wrap" hidden>補值常數<input id="constant-value" type="text" value="未提供"></label>
             <button id="clean-button" class="button button-primary">套用處理</button>
           </div>
@@ -176,10 +176,9 @@
         <div class="form-grid">
           <label>檢定形式<select id="ttest-type"><option value="independent">獨立樣本</option><option value="paired">成對樣本</option></select></label>
           <label class="independent-only">分組欄位<select id="ttest-group"></select></label>
-          <label class="independent-only">數值欄位<select id="ttest-value"></select></label>
-          <label class="independent-only">比較組別（選兩組）<select id="ttest-groups" multiple size="4"></select></label>
-          <label class="paired-only" hidden>第一個測量欄位<select id="ttest-first"></select></label>
-          <label class="paired-only" hidden>第二個測量欄位<select id="ttest-second"></select></label>
+          <label class="independent-only">數值結果欄位（可複選）<select id="ttest-values" multiple size="4"></select><small>每個欄位會各自進行一次 t 檢定。</small></label>
+          <label class="independent-only">比較組別（選兩組）<select id="ttest-groups" multiple size="4"></select><small>多選時按住 Ctrl（Mac 按 Cmd）點選。</small></label>
+          <label class="paired-only" hidden>測量欄位（至少兩個）<select id="ttest-paired-columns" multiple size="5"></select><small>會針對所選欄位的所有組合執行成對 t 檢定。</small></label>
           <label>對立假設<select id="ttest-alternative"><option value="two-sided">雙尾：不相等</option><option value="greater">單尾：第一組較大</option><option value="less">單尾：第一組較小</option></select></label>
           <label class="check-label independent-only"><input id="ttest-equal-var" type="checkbox"> 假設變異數相等（Student；未勾選為 Welch）</label>
           <button class="button button-primary" data-analysis="t-test">執行 t 檢定</button>
@@ -187,13 +186,13 @@
       </div>
       <div id="anova-form" class="card test-form">
         <div class="card-heading"><div><h2>單因子 ANOVA</h2><p>比較兩組以上的平均數；Welch ANOVA 不假設各組變異數相等。</p></div></div>
-        <div class="form-grid"><label>分組欄位<select id="anova-group"></select></label><label>數值欄位<select id="anova-value"></select></label>
+        <div class="form-grid"><label>分組欄位<select id="anova-group"></select></label><label>數值結果欄位（可複選）<select id="anova-values" multiple size="4"></select><small>每個欄位會各自進行一次 ANOVA。</small></label>
           <label class="check-label"><input id="anova-equal-var" type="checkbox" checked> 假設各組變異數相等</label>
           <button class="button button-primary" data-analysis="anova">執行 ANOVA</button></div><div id="anova-results" class="results"></div>
       </div>
       <div id="chi-form" class="card test-form">
         <div class="card-heading"><div><h2>卡方獨立性檢定</h2><p>檢定兩個類別變項是否具有關聯；同時提供預期次數與 Cramér's V。</p></div></div>
-        <div class="form-grid"><label>變項一<select id="chi-first"></select></label><label>變項二<select id="chi-second"></select></label>
+        <div class="form-grid"><label>類別變項（至少兩個）<select id="chi-columns" multiple size="5"></select><small>會對所選變項進行所有兩兩卡方檢定。</small></label>
           <label class="check-label"><input id="chi-correction" type="checkbox" checked> 2×2 表使用 Yates 連續性校正</label>
           <button class="button button-primary" data-analysis="chi-square">執行卡方檢定</button></div><div id="chi-results" class="results"></div>
       </div>
@@ -203,7 +202,7 @@
       <div class="page-heading"><div><h1>相關分析 <span class="heading-english">Correlation Analysis</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>比較數值變項之間的 Pearson、Spearman 或 Kendall 相關。</p></div><button id="correlation-auto-button" class="button button-primary" type="button">一鍵自動分析</button></div>
       <div class="card">
         <div class="form-grid"><label>相關係數<select id="correlation-method"><option value="pearson">Pearson</option><option value="spearman">Spearman</option><option value="kendall">Kendall</option></select></label>
-          <label>分析欄位<select id="correlation-columns" multiple size="6"></select><small>至少選擇兩個數值欄位；不選則使用所有數值欄位。</small></label>
+          <label>分析欄位<select id="correlation-columns" multiple size="6"></select><small>至少兩個數值欄位；預設選取全部。多選時按住 Ctrl（Mac 按 Cmd）點選。</small></label>
           <button class="button button-primary" data-analysis="correlation">執行相關分析</button></div><div id="correlation-results" class="results"></div>
       </div>
     </section>

@@ -214,6 +214,11 @@
     return Array.from(element.selectedOptions).map((option) => option.value);
   }
 
+  function selectDefaults(element, count) {
+    if (selectedValues(element).length) return;
+    Array.from(element.options).slice(0, count).forEach((option) => { option.selected = true; });
+  }
+
   function updateGroupChoices() {
     if (!latestData) return;
     const group = $("#ttest-group").value;
@@ -231,18 +236,20 @@
     const numeric = info.numeric_columns;
     const all = info.column_names;
     for (const id of ["#ttest-group", "#anova-group"]) setOptions($(id), categorical, "選擇欄位");
-    for (const id of ["#ttest-value", "#anova-value", "#ttest-first", "#ttest-second"]) {
-      setOptions($(id), numeric, "選擇數值欄位");
+    for (const id of ["#ttest-values", "#ttest-paired-columns", "#anova-values"]) {
+      setOptions($(id), numeric, null, true);
     }
-    setOptions($("#chi-first"), all, "選擇欄位");
-    setOptions($("#chi-second"), all, "選擇欄位");
-    if (all.length > 1) $("#chi-second").selectedIndex = 2;
+    setOptions($("#chi-columns"), categorical, null, true);
     setOptions($("#correlation-columns"), numeric, null, true);
     setOptions($("#chart-x"), numeric.length ? numeric : all, "選擇欄位");
     setOptions($("#chart-y"), numeric, "選擇欄位");
     setOptions($("#chart-hue"), ["不分組", ...categorical], null);
     setOptions($("#clean-columns"), all, null, true);
-    if (numeric.length > 1) $("#ttest-second").value = numeric[1];
+    selectDefaults($("#ttest-values"), 1);
+    selectDefaults($("#ttest-paired-columns"), 2);
+    selectDefaults($("#anova-values"), 1);
+    selectDefaults($("#chi-columns"), 2);
+    selectDefaults($("#correlation-columns"), numeric.length);
     updateGroupChoices();
     updateChartFields();
     $("#chart-x-label").value = $("#chart-x").value;
@@ -422,19 +429,37 @@
   });
 
   $("#clean-method").addEventListener("change", () => {
-    $("#constant-wrap").hidden = $("#clean-method").value !== "constant";
+    const method = $("#clean-method").value;
+    $("#constant-wrap").hidden = method !== "constant";
+    const labels = {
+      drop_rows: ["判斷缺失值的欄位", "只要所選欄位有缺失，就刪除該列；其他欄位的缺失不會影響。"],
+      drop_columns: ["檢查欄位", "只會刪除所選欄位中含缺失值的欄位。"],
+    };
+    const [label, help] = labels[method] || ["套用欄位", "不選欄位代表套用所有欄位。多選時按住 Ctrl（Mac 按 Cmd）點選。"];
+    $("#clean-columns-label").firstChild.textContent = `${label} `;
+    $("#clean-columns-help").textContent = help;
   });
 
   $("#clean-button").addEventListener("click", async () => {
     try {
+      const method = $("#clean-method").value;
+      const previousRows = latestData.rows;
+      const previousColumns = latestData.columns;
       const info = await api("/api/data/clean", jsonOptions({
         session_id: sessionId,
-        method: $("#clean-method").value,
+        method,
         columns: selectedValues($("#clean-columns")),
         value: $("#constant-value").value,
       }));
       renderDataset({ ...latestData, ...info });
-      notify("缺失值處理完成，分析將使用更新後的資料。", true);
+      if (method === "drop_rows" || method === "drop_columns") {
+        notify(
+          `處理完成：移除 ${previousRows - info.rows} 列、${previousColumns - info.columns} 欄；目前資料為 ${info.rows} 列 × ${info.columns} 欄。`,
+          true,
+        );
+      } else {
+        notify(`處理完成：目前資料為 ${info.rows} 列 × ${info.columns} 欄。`, true);
+      }
     } catch (error) { notify(error.message); }
   });
 
@@ -455,47 +480,10 @@
   }));
 
   async function runAnalysis(analysis, overrides = {}) {
-    const body = { session_id: sessionId };
-    if (analysis === "t-test") {
-      body.test_type = $("#ttest-type").value;
-      body.alternative = $("#ttest-alternative").value;
-      if (body.test_type === "paired") {
-        body.first = $("#ttest-first").value;
-        body.second = $("#ttest-second").value;
-      } else {
-        body.group = $("#ttest-group").value;
-        body.value = $("#ttest-value").value;
-        body.groups = selectedValues($("#ttest-groups"));
-        body.equal_var = $("#ttest-equal-var").checked;
-      }
-    } else if (analysis === "anova") {
-      body.group = $("#anova-group").value;
-      body.value = $("#anova-value").value;
-      body.equal_var = $("#anova-equal-var").checked;
-    } else if (analysis === "chi-square") {
-      body.first = $("#chi-first").value;
-      body.second = $("#chi-second").value;
-      body.correction = $("#chi-correction").checked;
-    } else if (analysis === "correlation") {
-      body.method = $("#correlation-method").value;
-      body.columns = selectedValues($("#correlation-columns"));
-    }
-    Object.assign(body, overrides);
-
-    const result = await api(`/api/analysis/${analysis}`, jsonOptions(body));
+    const body = { session_id: sessionId, ...overrides };
     if (analysis === "descriptive") {
+      const result = await api(`/api/analysis/${analysis}`, jsonOptions(body));
       analysisCache.descriptive = result;
-    } else if (analysis === "correlation") {
-      analysisCache.correlation = result;
-    } else {
-      const testName = analysis === "t-test"
-        ? `t 檢定：${body.test_type === "paired" ? `${body.first} × ${body.second}` : `${body.group} × ${body.value}`}`
-        : analysis === "anova"
-          ? `ANOVA：${body.group} × ${body.value}`
-          : `卡方檢定：${body.first} × ${body.second}`;
-      analysisCache.manualTests.push({ name: testName, result });
-    }
-    if (analysis === "descriptive") {
       const target = $("#descriptive-results");
       target.replaceChildren();
       if (result.numeric.length) {
@@ -505,42 +493,169 @@
       result.categorical.forEach((entry) => {
         const section = document.createElement("div");
         section.className = "result-section";
-        section.innerHTML = `<h3>${escapeHtml(entry.column)}</h3><div class="table-wrap"></div>`;
+        const heading = document.createElement("h3");
+        heading.textContent = entry.column;
+        const table = document.createElement("div");
+        table.className = "table-wrap";
+        section.append(heading, table);
         target.append(section);
-        renderTable(section.querySelector(".table-wrap"), entry.summary);
+        renderTable(table, entry.summary);
       });
       if (!result.numeric.length && !result.categorical.length) target.innerHTML = '<div class="empty-state">沒有可分析的欄位。</div>';
-      return;
+      return result;
     }
+
     if (analysis === "correlation") {
+      body.method = body.method || $("#correlation-method").value;
+      body.columns = body.columns || selectedValues($("#correlation-columns"));
+      if (body.columns.length < 2) throw new Error("相關分析至少需要選擇兩個數值欄位。");
+      const result = await api(`/api/analysis/${analysis}`, jsonOptions(body));
+      analysisCache.correlation = result;
       const target = $("#correlation-results");
       target.innerHTML = '<div class="result-section"><h3>相關係數矩陣</h3><div class="table-wrap" id="correlation-matrix"></div></div><div class="result-section"><h3>成對檢定</h3><div class="table-wrap" id="correlation-tests"></div></div><div class="result-note">p 值為未校正的成對檢定結果；大量比較時請考慮多重比較校正。</div>';
       renderMatrix($("#correlation-matrix"), result.matrix);
       renderTable($("#correlation-tests"), result.tests);
-      return;
+      return result;
     }
 
+    const requests = [];
+    if (analysis === "t-test") {
+      body.test_type = $("#ttest-type").value;
+      body.alternative = $("#ttest-alternative").value;
+      if (body.test_type === "paired") {
+        const columns = selectedValues($("#ttest-paired-columns"));
+        for (let first = 0; first < columns.length; first += 1) {
+          for (let second = first + 1; second < columns.length; second += 1) {
+            requests.push({
+              name: `成對 t 檢定：${columns[first]} × ${columns[second]}`,
+              body: { ...body, first: columns[first], second: columns[second] },
+            });
+          }
+        }
+        if (columns.length < 2) throw new Error("成對 t 檢定至少需要選擇兩個測量欄位。");
+      } else {
+        const group = $("#ttest-group").value;
+        const groups = selectedValues($("#ttest-groups"));
+        const values = selectedValues($("#ttest-values"));
+        if (groups.length !== 2) throw new Error("獨立樣本 t 檢定請選擇兩個比較組別。");
+        if (!values.length) throw new Error("請至少選擇一個數值結果欄位。");
+        values.forEach((value) => requests.push({
+          name: `t 檢定：${group}（${groups.join("、")}）× ${value}`,
+          body: {
+            ...body,
+            group,
+            value,
+            groups,
+            equal_var: $("#ttest-equal-var").checked,
+          },
+        }));
+      }
+    } else if (analysis === "anova") {
+      const group = $("#anova-group").value;
+      const values = selectedValues($("#anova-values"));
+      if (!values.length) throw new Error("請至少選擇一個數值結果欄位。");
+      values.forEach((value) => requests.push({
+        name: `ANOVA：${group} × ${value}`,
+        body: { ...body, group, value, equal_var: $("#anova-equal-var").checked },
+      }));
+    } else if (analysis === "chi-square") {
+      const columns = selectedValues($("#chi-columns"));
+      if (columns.length < 2) throw new Error("卡方檢定至少需要選擇兩個類別變項。");
+      for (let first = 0; first < columns.length; first += 1) {
+        for (let second = first + 1; second < columns.length; second += 1) {
+          requests.push({
+            name: `卡方檢定：${columns[first]} × ${columns[second]}`,
+            body: {
+              ...body,
+              first: columns[first],
+              second: columns[second],
+              correction: $("#chi-correction").checked,
+            },
+          });
+        }
+      }
+    }
+
+    const entries = [];
+    for (const item of requests) {
+      try {
+        const result = await api(`/api/analysis/${analysis}`, jsonOptions(item.body));
+        entries.push({ name: item.name, result });
+        analysisCache.manualTests = analysisCache.manualTests.filter((test) => test.name !== item.name);
+        analysisCache.manualTests.push({ name: item.name, result });
+      } catch (error) {
+        entries.push({ name: item.name, error: error.message });
+      }
+    }
+    renderManualTestResults(analysis, entries);
+    const failures = entries.filter((entry) => entry.error).length;
+    notify(
+      failures
+        ? `完成 ${entries.length - failures} 項分析；${failures} 項無法執行，請查看結果區的提示。`
+        : `已完成 ${entries.length} 項分析。`,
+      failures === 0,
+    );
+    return entries;
+  }
+
+  function renderManualTestResults(analysis, entries) {
     const target = $(`#${analysis === "t-test" ? "ttest" : analysis === "anova" ? "anova" : "chi"}-results`);
+    target.replaceChildren();
     const labels = analysis === "t-test"
       ? [["statistic", "t 統計量"], ["df", "自由度"], ["pvalue", "p 值"]]
       : analysis === "anova"
         ? [["statistic", "F 統計量"], ["df", "自由度（分子, 分母）"], ["pvalue", "p 值"]]
         : [["statistic", "卡方統計量"], ["df", "自由度"], ["pvalue", "p 值"]];
-    let markup = resultMetrics(result, labels) + significance(result.pvalue);
-    if (analysis === "t-test") {
-      markup += `<div class="result-note">平均差（第一組／欄位 − 第二組／欄位）：${escapeHtml(displayValue(result.mean_difference))}　·　有效樣本數：${escapeHtml(displayValue(result.n ?? `${result.n1}、${result.n2}`))}</div>`;
-    } else if (analysis === "anova") {
-      markup += `<div class="result-section"><h3>各組摘要</h3><div class="table-wrap" id="group-summary"></div></div>`;
-    } else {
-      markup += resultMetrics({ cramers_v: result.cramers_v }, [["cramers_v", "Cramér's V"]]);
-      markup += '<div class="result-section"><h3>觀察次數</h3><div class="table-wrap" id="observed-table"></div></div><div class="result-section"><h3>預期次數</h3><div class="table-wrap" id="expected-table"></div></div>';
-      markup += '<div class="result-note">若多數預期次數小於 5，請審慎解讀 Pearson 卡方近似。</div>';
-    }
-    target.innerHTML = markup;
-    if (analysis === "anova") renderTable($("#group-summary"), result.group_summary);
-    if (analysis === "chi-square") {
-      renderMatrix($("#observed-table"), result.observed);
-      renderMatrix($("#expected-table"), result.expected);
+    entries.forEach((entry) => {
+      const section = document.createElement("div");
+      section.className = "result-section";
+      const heading = document.createElement("h3");
+      heading.textContent = entry.name;
+      section.append(heading);
+      if (entry.error) {
+        const error = document.createElement("div");
+        error.className = "result-note";
+        error.textContent = `此項無法執行：${entry.error}`;
+        section.append(error);
+      } else {
+        const result = entry.result;
+        section.insertAdjacentHTML("beforeend", resultMetrics(result, labels) + significance(result.pvalue));
+        if (analysis === "t-test") {
+          const note = document.createElement("div");
+          note.className = "result-note";
+          note.textContent = `平均差：${displayValue(result.mean_difference)} · 有效樣本數：${displayValue(result.n ?? `${result.n1}、${result.n2}`)}`;
+          section.append(note);
+        } else if (analysis === "anova") {
+          const summarySection = document.createElement("div");
+          summarySection.className = "result-section";
+          summarySection.innerHTML = "<h3>各組摘要</h3><div class=\"table-wrap\"></div>";
+          section.append(summarySection);
+          renderTable(summarySection.querySelector(".table-wrap"), result.group_summary);
+        } else {
+          section.insertAdjacentHTML("beforeend", resultMetrics(
+            { cramers_v: result.cramers_v },
+            [["cramers_v", "Cramér's V"]],
+          ));
+          for (const [title, matrix] of [["觀察次數", result.observed], ["預期次數", result.expected]]) {
+            const tableSection = document.createElement("div");
+            tableSection.className = "result-section";
+            tableSection.innerHTML = `<h3>${title}</h3><div class="table-wrap"></div>`;
+            section.append(tableSection);
+            renderMatrix(tableSection.querySelector(".table-wrap"), matrix);
+          }
+          const caution = document.createElement("div");
+          caution.className = "result-note";
+          caution.textContent = "若多數預期次數小於 5，請審慎解讀 Pearson 卡方近似。";
+          section.append(caution);
+        }
+      }
+      target.append(section);
+    });
+    if (entries.length > 1) {
+      const note = document.createElement("div");
+      note.className = "result-note";
+      note.textContent = "多項檢定的 p 值未進行多重比較校正，請審慎解讀。";
+      target.append(note);
     }
   }
 
