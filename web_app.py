@@ -34,13 +34,22 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from xml.sax.saxutils import escape
 
 from statistics_utils import (
+    ancova_test,
     anova_test,
     categorical_summary,
     correlation_tests,
     cramers_v,
     describe_numeric,
+    friedman_test,
     independent_t_test,
+    kruskal_wallis_test,
+    mann_whitney_u_test,
     paired_t_test,
+    sign_test,
+    single_sample_t_test,
+    repeated_measures_anova_test,
+    two_way_anova_test,
+    wilcoxon_signed_rank_test,
 )
 
 
@@ -522,6 +531,100 @@ def run_analysis(analysis):
                     "categorical": categorical_summary_data,
                 }
             )
+
+        if analysis == "one-sample-t":
+            value_column = required_column(data, body.get("value"), "數值欄位")
+            if not pd.api.types.is_numeric_dtype(data[value_column]):
+                raise ValueError("單一樣本 t 檢定欄位必須是數值欄位。")
+            try:
+                population_mean = float(body.get("population_mean"))
+            except (TypeError, ValueError) as error:
+                raise ValueError("請輸入有效的檢定母體平均數。") from error
+            alternative = body.get("alternative", "two-sided")
+            if alternative not in {"two-sided", "greater", "less"}:
+                raise ValueError("對立假設選項無效。")
+            result = single_sample_t_test(
+                data[value_column],
+                population_mean,
+                alternative=alternative,
+            )
+            return jsonify(json_safe(result))
+
+        if analysis == "two-way-anova":
+            factor_a = required_column(data, body.get("factor_a"), "第一個因子")
+            factor_b = required_column(data, body.get("factor_b"), "第二個因子")
+            value_column = required_column(data, body.get("value"), "數值結果欄位")
+            result = two_way_anova_test(data, factor_a, factor_b, value_column)
+            return jsonify(json_safe(result))
+
+        if analysis == "ancova":
+            group_column = required_column(data, body.get("group"), "分組欄位")
+            value_column = required_column(data, body.get("value"), "數值結果欄位")
+            covariates = body.get("covariates")
+            if not isinstance(covariates, list):
+                raise ValueError("請以欄位清單指定數值共變數。")
+            for column in covariates:
+                required_column(data, column, "共變數")
+            result = ancova_test(data, group_column, value_column, covariates)
+            return jsonify(json_safe(result))
+
+        if analysis == "repeated-anova":
+            value_columns = body.get("columns")
+            if not isinstance(value_columns, list):
+                raise ValueError("請以欄位清單指定重複測量欄位。")
+            for column in value_columns:
+                required_column(data, column, "重複測量欄位")
+            result = repeated_measures_anova_test(data, value_columns)
+            return jsonify(json_safe(result))
+
+        if analysis == "mann-whitney":
+            group_column = required_column(data, body.get("group"), "分組欄位")
+            value_column = required_column(data, body.get("value"), "數值結果欄位")
+            groups_by_label = {str(value): value for value in data[group_column].dropna().unique()}
+            selected = body.get("groups", [])
+            if len(selected) != 2 or any(str(value) not in groups_by_label for value in selected):
+                raise ValueError("請選擇兩個有效的比較組別。")
+            alternative = body.get("alternative", "two-sided")
+            if alternative not in {"two-sided", "greater", "less"}:
+                raise ValueError("對立假設選項無效。")
+            result = mann_whitney_u_test(
+                data,
+                group_column,
+                value_column,
+                [groups_by_label[str(value)] for value in selected],
+                alternative=alternative,
+            )
+            return jsonify(json_safe(result))
+
+        if analysis in {"wilcoxon", "sign-test"}:
+            first = required_column(data, body.get("first"), "第一個測量欄位")
+            second = required_column(data, body.get("second"), "第二個測量欄位")
+            if first == second:
+                raise ValueError("請選擇兩個不同的測量欄位。")
+            if not pd.api.types.is_numeric_dtype(data[first]) or not pd.api.types.is_numeric_dtype(data[second]):
+                raise ValueError("配對檢定欄位必須是數值欄位。")
+            alternative = body.get("alternative", "two-sided")
+            if alternative not in {"two-sided", "greater", "less"}:
+                raise ValueError("對立假設選項無效。")
+            test = wilcoxon_signed_rank_test if analysis == "wilcoxon" else sign_test
+            result = test(data[first], data[second], alternative=alternative)
+            return jsonify(json_safe(result))
+
+        if analysis == "kruskal-wallis":
+            group_column = required_column(data, body.get("group"), "分組欄位")
+            value_column = required_column(data, body.get("value"), "數值結果欄位")
+            result = kruskal_wallis_test(data, group_column, value_column)
+            result["group_summary"] = frame_records(result["group_summary"])
+            return jsonify(json_safe(result))
+
+        if analysis == "friedman":
+            value_columns = body.get("columns")
+            if not isinstance(value_columns, list):
+                raise ValueError("請以欄位清單指定重複測量欄位。")
+            for column in value_columns:
+                required_column(data, column, "重複測量欄位")
+            result = friedman_test(data, value_columns)
+            return jsonify(json_safe(result))
 
         if analysis == "t-test":
             alternative = body.get("alternative", "two-sided")
@@ -1116,12 +1219,31 @@ def build_report_blocks(data, selections, results, source):
                 if not isinstance(value, (dict, list))
             ]
             blocks.extend(report_table(test_name, scalar_values))
-            blocks.append(
-                report_text(
-                    f"判讀：{test_name}",
-                    test_interpretation(test_name, result.get("pvalue"), result.get("statistic")),
+            if "observed" in result:
+                blocks.extend(report_matrix(f"{test_name}：觀察次數", result["observed"]))
+            if "expected" in result:
+                blocks.extend(report_matrix(f"{test_name}：期望次數", result["expected"]))
+            effects = result.get("effects")
+            if effects:
+                blocks.extend(report_table(f"{test_name}：各效應檢定", effects))
+                for effect in effects:
+                    blocks.append(
+                        report_text(
+                            f"判讀：{test_name}・{effect.get('效應', '效應')}",
+                            test_interpretation(
+                                test_name,
+                                effect.get("p 值"),
+                                effect.get("F 統計量"),
+                            ),
+                        )
+                    )
+            else:
+                blocks.append(
+                    report_text(
+                        f"判讀：{test_name}",
+                        test_interpretation(test_name, result.get("pvalue"), result.get("statistic")),
+                    )
                 )
-            )
             if "group_summary" in result:
                 blocks.extend(report_table(f"{test_name}：各組摘要", result["group_summary"]))
             comparison = test_name.split("：", 1)[-1]

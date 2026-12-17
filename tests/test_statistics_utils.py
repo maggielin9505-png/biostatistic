@@ -3,12 +3,21 @@ import pandas as pd
 import pytest
 
 from statistics_utils import (
+    ancova_test,
     anova_test,
     categorical_summary,
     correlation_tests,
     cramers_v,
+    friedman_test,
     independent_t_test,
+    kruskal_wallis_test,
+    mann_whitney_u_test,
     paired_t_test,
+    sign_test,
+    single_sample_t_test,
+    repeated_measures_anova_test,
+    two_way_anova_test,
+    wilcoxon_signed_rank_test,
 )
 
 
@@ -29,6 +38,15 @@ def test_paired_t_test_drops_incomplete_pairs():
     assert result["mean_difference"] == pytest.approx(5 / 3)
 
 
+def test_single_sample_t_test_uses_hypothesized_mean():
+    result = single_sample_t_test(pd.Series([2, 4, 6, 8]), 3)
+    assert result["n"] == 4
+    assert result["df"] == 3
+    assert result["sample_mean"] == pytest.approx(5)
+    assert result["mean_difference"] == pytest.approx(2)
+    assert 0 <= result["pvalue"] <= 1
+
+
 def test_anova_supports_classical_and_welch_variants():
     data = pd.DataFrame(
         {"group": ["A"] * 3 + ["B"] * 3 + ["C"] * 3, "value": [1, 2, 3, 2, 4, 6, 7, 8, 9]}
@@ -39,6 +57,73 @@ def test_anova_supports_classical_and_welch_variants():
     assert classical["df"] == "2, 6"
     assert 0 <= welch["pvalue"] <= 1
     assert len(classical["group_summary"]) == 3
+
+
+def test_two_way_anova_reports_both_main_effects_and_interaction():
+    data = pd.DataFrame(
+        {
+            "a": ["A1"] * 6 + ["A2"] * 6,
+            "b": ["B1", "B1", "B2", "B2", "B3", "B3"] * 2,
+            "value": [1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7],
+        }
+    )
+    result = two_way_anova_test(data, "a", "b", "value")
+    assert len(result["effects"]) == 3
+    assert {effect["效應"] for effect in result["effects"]} == {
+        "a",
+        "b",
+        "a × b",
+    }
+    assert all(0 <= effect["p 值"] <= 1 for effect in result["effects"])
+
+
+def test_ancova_reports_adjusted_group_and_covariate_effects():
+    data = pd.DataFrame(
+        {
+            "group": ["A"] * 6 + ["B"] * 6,
+            "baseline": list(range(1, 13)),
+            "outcome": [2, 4, 5, 7, 8, 10, 7, 9, 10, 12, 13, 15],
+        }
+    )
+    result = ancova_test(data, "group", "outcome", ["baseline"])
+    assert result["n"] == 12
+    assert {effect["效應"] for effect in result["effects"]} == {"group", "baseline"}
+    assert all(0 <= effect["p 值"] <= 1 for effect in result["effects"])
+
+
+def test_repeated_measures_anova_drops_incomplete_subjects():
+    data = pd.DataFrame(
+        {
+            "before": [1, 2, 4, 5, np.nan],
+            "after": [2, 4, 5, 8, 9],
+            "followup": [4, 5, 7, 9, 10],
+        }
+    )
+    result = repeated_measures_anova_test(data, ["before", "after", "followup"])
+    assert result["n"] == 4
+    assert result["conditions"] == 3
+    assert 0 <= result["pvalue"] <= 1
+
+
+def test_nonparametric_tests_return_valid_statistics():
+    data = pd.DataFrame(
+        {
+            "group": ["A"] * 4 + ["B"] * 4 + ["C"] * 4,
+            "score": [1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10],
+            "time1": [1, 3, 2, 5, 4, 6, 5, 8, 7, 9, 8, 10],
+            "time2": [2, 4, 4, 6, 5, 7, 7, 9, 9, 11, 10, 12],
+            "time3": [3, 5, 5, 8, 7, 9, 9, 11, 11, 13, 12, 14],
+        }
+    )
+    mann_whitney = mann_whitney_u_test(data, "group", "score", ["A", "B"])
+    wilcoxon = wilcoxon_signed_rank_test(data["time1"], data["time2"])
+    signs = sign_test(data["time1"], data["time2"])
+    kruskal = kruskal_wallis_test(data, "group", "score")
+    friedman = friedman_test(data, ["time1", "time2", "time3"])
+    for result in (mann_whitney, wilcoxon, signs, kruskal, friedman):
+        assert 0 <= result["pvalue"] <= 1
+    assert kruskal["groups"] == 3
+    assert friedman["conditions"] == 3
 
 
 def test_chi_square_effect_size_and_categorical_missing_summary():

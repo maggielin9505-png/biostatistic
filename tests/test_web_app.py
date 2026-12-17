@@ -1,6 +1,7 @@
 import base64
 import io
 
+import pandas as pd
 import pytest
 from docx import Document
 
@@ -36,10 +37,12 @@ def test_html_homepage_serves_the_site(client):
     assert b'data-panel="report-panel"' in response.data
     assert b'id="tests-auto-button"' in response.data
     assert b'id="correlation-auto-button"' in response.data
-    assert b'id="ttest-values" multiple' in response.data
-    assert b'id="ttest-paired-columns" multiple' in response.data
-    assert b'id="anova-values" multiple' in response.data
-    assert b'id="chi-columns" multiple' in response.data
+    assert b'id="one-sample-values" multiple' in response.data
+    assert b'id="paired-t-columns" multiple' in response.data
+    assert b'id="two-way-values" multiple' in response.data
+    assert b'id="sign-test-columns" multiple' in response.data
+    assert b'id="chi-square-columns" multiple' in response.data
+    assert b'data-test="categorical-form"' in response.data
     assert b'id="correlation-columns" multiple' in response.data
     assert b'id="chart-auto-button"' in response.data
     assert b'value="manual_tests"' in response.data
@@ -199,6 +202,66 @@ def test_example_supports_t_test_and_welch_anova(client):
     assert anova.get_json()["groups"] == 2
 
 
+def test_additional_parametric_and_nonparametric_analysis_endpoints(client):
+    DATASETS["test-session"] = pd.DataFrame(
+        {
+            "group": ["A1"] * 6 + ["A2"] * 6,
+            "factor_b": ["B1"] * 3 + ["B2"] * 3 + ["B1"] * 3 + ["B2"] * 3,
+            "score": [1, 2, 3, 3, 4, 5, 5, 6, 7, 7, 8, 9],
+            "baseline": [1, 2, 3, 2, 3, 4, 4, 5, 6, 5, 6, 7],
+            "time1": [1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 8, 8],
+            "time2": [2, 3, 4, 4, 5, 6, 7, 8, 9, 9, 10, 11],
+            "time3": [3, 5, 5, 6, 7, 8, 8, 10, 11, 12, 12, 14],
+        }
+    )
+    requests = {
+        "one-sample-t": {
+            "value": "score",
+            "population_mean": 4,
+        },
+        "two-way-anova": {
+            "factor_a": "group",
+            "factor_b": "factor_b",
+            "value": "score",
+        },
+        "ancova": {
+            "group": "group",
+            "value": "score",
+            "covariates": ["baseline"],
+        },
+        "repeated-anova": {"columns": ["time1", "time2", "time3"]},
+        "mann-whitney": {
+            "group": "group",
+            "groups": ["A1", "A2"],
+            "value": "score",
+        },
+        "wilcoxon": {"first": "time1", "second": "time2"},
+        "sign-test": {"first": "time1", "second": "time2"},
+        "kruskal-wallis": {"group": "group", "value": "score"},
+        "friedman": {"columns": ["time1", "time2", "time3"]},
+    }
+
+    responses = {
+        analysis: client.post(
+            f"/api/analysis/{analysis}",
+            json={"session_id": "test-session", **payload},
+        )
+        for analysis, payload in requests.items()
+    }
+
+    assert all(response.status_code == 200 for response in responses.values()), {
+        analysis: response.get_json()
+        for analysis, response in responses.items()
+    }
+    for analysis, response in responses.items():
+        result = response.get_json()
+        if analysis in {"two-way-anova", "ancova"}:
+            assert result["effects"]
+            assert all(0 <= effect["p 值"] <= 1 for effect in result["effects"])
+        else:
+            assert 0 <= result["pvalue"] <= 1
+
+
 def test_categorical_tests_and_descriptive_analysis(client):
     load_example(client)
     chi_square = client.post(
@@ -315,6 +378,43 @@ def test_report_export_rejects_empty_or_unknown_sections(client):
         )
         assert response.status_code == 400
         assert "報告內容" in response.get_json()["error"]
+
+
+def test_report_includes_manual_effects_and_chi_square_matrices(client):
+    load_example(client)
+    chi_square = client.post(
+        "/api/analysis/chi-square",
+        json={"session_id": "test-session", "first": "組別", "second": "性別"},
+    ).get_json()
+    response = client.post(
+        "/api/report/export",
+        json={
+            "session_id": "test-session",
+            "format": "docx",
+            "sections": ["manual_tests"],
+            "results": {
+                "manual_tests": [
+                    {
+                        "name": "雙因子 ANOVA",
+                        "result": {
+                            "effects": [
+                                {"效應": "組別", "F 統計量": 4.2, "p 值": 0.04},
+                            ],
+                        },
+                    },
+                    {"name": "卡方獨立性檢定", "result": chi_square},
+                ],
+            },
+        },
+    )
+    assert response.status_code == 200
+    document = Document(io.BytesIO(response.data))
+    content = "\n".join(paragraph.text for paragraph in document.paragraphs)
+    content += "\n" + "\n".join(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+    assert "雙因子 ANOVA：各效應檢定" in content
+    assert "判讀：雙因子 ANOVA・組別" in content
+    assert "卡方獨立性檢定：觀察次數" in content
+    assert "卡方獨立性檢定：期望次數" in content
 
 
 def test_docx_report_embeds_selected_chart(client):
