@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import math
+import warnings
 from itertools import combinations
 
 import numpy as np
 import pandas as pd
 from scipy import stats
+from statsmodels.duration.hazard_regression import PHReg
 from statsmodels.formula.api import ols
 from statsmodels.stats.anova import AnovaRM, anova_lm
 from statsmodels.stats.oneway import anova_oneway
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
 def single_sample_t_test(
@@ -442,6 +446,279 @@ def friedman_test(data: pd.DataFrame, value_columns: list[str]) -> dict:
         "n": len(complete),
         "conditions": len(value_columns),
         "value_columns": value_columns,
+    }
+
+
+def _kaplan_meier_curve(observations: pd.DataFrame) -> dict:
+    survival = 1.0
+    greenwood_sum = 0.0
+    points = []
+    z_value = float(stats.norm.ppf(0.975))
+
+    for time in np.sort(observations["time"].unique()):
+        at_risk = int((observations["time"] >= time).sum())
+        at_time = observations["time"] == time
+        events = int((at_time & (observations["event"] == 1)).sum())
+        censored = int((at_time & (observations["event"] == 0)).sum())
+        if events:
+            survival *= 1 - events / at_risk
+            if at_risk > events:
+                greenwood_sum += events / (at_risk * (at_risk - events))
+
+        if survival <= 0:
+            lower = upper = 0.0
+        elif survival >= 1 or greenwood_sum == 0:
+            lower = upper = survival
+        else:
+            log_negative_log = math.log(-math.log(survival))
+            standard_error = math.sqrt(greenwood_sum) / abs(math.log(survival))
+            lower = math.exp(-math.exp(log_negative_log + z_value * standard_error))
+            upper = math.exp(-math.exp(log_negative_log - z_value * standard_error))
+
+        points.append(
+            {
+                "時間": float(time),
+                "風險集人數": at_risk,
+                "事件數": events,
+                "設限數": censored,
+                "存活率": float(survival),
+                "95% CI 下限": float(lower),
+                "95% CI 上限": float(upper),
+            }
+        )
+
+    return {
+        "curve": points,
+        "censor_times": [
+            {"時間": row["時間"], "存活率": row["存活率"]}
+            for row in points
+            if row["設限數"] > 0
+        ],
+    }
+
+
+def _logrank_test(observations: pd.DataFrame) -> dict | None:
+    groups = list(pd.unique(observations["group"]))
+    if len(groups) < 2:
+        return None
+
+    score = np.zeros(len(groups), dtype=float)
+    covariance = np.zeros((len(groups), len(groups)), dtype=float)
+    event_times = np.sort(observations.loc[observations["event"] == 1, "time"].unique())
+
+    for time in event_times:
+        risk_set = observations[observations["time"] >= time]
+        at_risk = np.array(
+            [(risk_set["group"] == group).sum() for group in groups],
+            dtype=float,
+        )
+        events = observations[
+            (observations["time"] == time) & (observations["event"] == 1)
+        ]
+        observed = np.array(
+            [(events["group"] == group).sum() for group in groups],
+            dtype=float,
+        )
+        total_at_risk = at_risk.sum()
+        total_events = observed.sum()
+        if total_at_risk == 0 or total_events == 0:
+            continue
+
+        proportions = at_risk / total_at_risk
+        score += observed - total_events * proportions
+        if total_at_risk > 1:
+            covariance += (
+                total_events
+                * (total_at_risk - total_events)
+                / (total_at_risk - 1)
+                * (np.diag(proportions) - np.outer(proportions, proportions))
+            )
+
+    reduced_score = score[:-1]
+    reduced_covariance = covariance[:-1, :-1]
+    degrees = len(groups) - 1
+    if not np.any(reduced_covariance):
+        statistic = 0.0
+        pvalue = 1.0
+    else:
+        statistic = max(
+            0.0,
+            float(reduced_score @ np.linalg.pinv(reduced_covariance) @ reduced_score),
+        )
+        pvalue = float(stats.chi2.sf(statistic, degrees))
+    return {
+        "statistic": statistic,
+        "df": degrees,
+        "pvalue": pvalue,
+        "groups": [str(group) for group in groups],
+    }
+
+
+def _cox_regression(observations: pd.DataFrame, covariates: pd.DataFrame) -> dict:
+    model_data = pd.concat([observations[["time", "event"]], covariates], axis=1).dropna()
+    if len(model_data) < 3:
+        raise ValueError("Cox 回歸至少需要三筆完整觀測值。")
+    if not model_data["event"].any():
+        raise ValueError("Cox 回歸至少需要一筆事件發生資料。")
+
+    numeric = [column for column in covariates if pd.api.types.is_numeric_dtype(covariates[column])]
+    categorical = [column for column in covariates if column not in numeric]
+    design = model_data[covariates.columns].copy()
+    reference_categories = {}
+    for column in numeric:
+        design[column] = pd.to_numeric(design[column], errors="coerce")
+    if categorical:
+        for column in categorical:
+            levels = list(pd.unique(design[column]))
+            if len(levels) < 2:
+                raise ValueError(f"Cox 類別共變數「{column}」至少需要兩個有效類別。")
+            reference_categories[column] = str(levels[0])
+            design[column] = pd.Categorical(design[column], categories=levels)
+        design = pd.get_dummies(
+            design,
+            columns=categorical,
+            drop_first=True,
+            dtype=float,
+        )
+    design = design.astype(float)
+    if design.empty or design.shape[1] == 0:
+        raise ValueError("所選 Cox 共變數無法建立有效模型，請選擇有變異的欄位。")
+    if not np.isfinite(design.to_numpy()).all():
+        raise ValueError("Cox 共變數含有非有限數值，請先整理資料。")
+    if np.linalg.matrix_rank(design.to_numpy()) < design.shape[1]:
+        raise ValueError("Cox 共變數存在完全共線性，請移除重複或冗餘欄位。")
+    if int(model_data["event"].sum()) <= design.shape[1]:
+        raise ValueError("Cox 回歸的事件數不足以估計所選共變數，請減少欄位或增加事件資料。")
+
+    try:
+        with warnings.catch_warnings(record=True) as model_warnings:
+            warnings.simplefilter("always", ConvergenceWarning)
+            fitted = PHReg(
+                model_data["time"].to_numpy(dtype=float),
+                design.to_numpy(dtype=float),
+                status=model_data["event"].to_numpy(dtype=int),
+                ties="efron",
+            ).fit(disp=0)
+    except (ValueError, np.linalg.LinAlgError) as error:
+        raise ValueError("Cox 回歸無法收斂，請檢查樣本數、事件數與共變數。") from error
+
+    confidence_intervals = fitted.conf_int()
+    if any(issubclass(item.category, ConvergenceWarning) for item in model_warnings):
+        raise ValueError("Cox 回歸未收斂，請檢查樣本數、事件數與共變數。")
+    if not (
+        np.isfinite(fitted.params).all()
+        and np.isfinite(fitted.bse).all()
+        and np.isfinite(fitted.pvalues).all()
+        and np.isfinite(confidence_intervals).all()
+    ):
+        raise ValueError("Cox 回歸無法產生有限的估計值，請檢查事件數與共變數。")
+    coefficients = []
+    for index, name in enumerate(design.columns):
+        coefficient = float(fitted.params[index])
+        lower = float(confidence_intervals[index, 0])
+        upper = float(confidence_intervals[index, 1])
+        coefficients.append(
+            {
+                "共變數": str(name),
+                "迴歸係數": coefficient,
+                "標準誤": float(fitted.bse[index]),
+                "風險比 HR": float(np.exp(np.clip(coefficient, -700, 700))),
+                "HR 95% CI 下限": float(np.exp(np.clip(lower, -700, 700))),
+                "HR 95% CI 上限": float(np.exp(np.clip(upper, -700, 700))),
+                "p 值": float(fitted.pvalues[index]),
+            }
+        )
+    return {
+        "n": int(len(model_data)),
+        "events": int(model_data["event"].sum()),
+        "ties": "Efron",
+        "reference_categories": reference_categories,
+        "coefficients": coefficients,
+    }
+
+
+def survival_analysis_test(
+    data: pd.DataFrame,
+    time_column: str,
+    event_column: str,
+    group_column: str | None = None,
+    covariate_columns: list[str] | None = None,
+) -> dict:
+    covariate_columns = covariate_columns or []
+    selected_columns = [time_column, event_column, *([group_column] if group_column else []), *covariate_columns]
+    if (
+        time_column == event_column
+        or time_column in covariate_columns
+        or event_column in covariate_columns
+        or time_column == group_column
+        or event_column == group_column
+        or len(set(covariate_columns)) != len(covariate_columns)
+    ):
+        raise ValueError("生存時間與事件狀態須使用不同欄位；共變數不可重複或與時間／事件欄位相同。")
+    if any(column not in data.columns for column in selected_columns):
+        raise ValueError("存活分析欄位不存在於資料中。")
+
+    times = pd.to_numeric(data[time_column], errors="coerce")
+    invalid_times = data[time_column].notna() & times.isna()
+    if invalid_times.any():
+        raise ValueError("生存時間必須是數值欄位。")
+    if not np.isfinite(times.dropna().to_numpy(dtype=float)).all():
+        raise ValueError("生存時間不得包含無限值。")
+    if (times.dropna() < 0).any():
+        raise ValueError("生存時間不可為負值。")
+
+    events = pd.to_numeric(data[event_column], errors="coerce")
+    invalid_events = data[event_column].notna() & (
+        events.isna() | ~events.isin([0, 1])
+    )
+    if invalid_events.any():
+        raise ValueError("事件狀態只能使用 1（事件發生／死亡）或 0（設限）。")
+
+    observations = pd.DataFrame({"time": times, "event": events}, index=data.index)
+    if group_column:
+        observations["group"] = data[group_column]
+    observations = observations.dropna(subset=["time", "event"])
+    observations["event"] = observations["event"].astype(int)
+    if group_column:
+        observations = observations.dropna(subset=["group"])
+    if observations.empty:
+        raise ValueError("生存時間與事件狀態至少需要一筆完整資料。")
+
+    if group_column:
+        group_values = list(pd.unique(observations["group"]))
+        if len(group_values) > 20:
+            raise ValueError("存活曲線分組最多支援 20 個組別。")
+    else:
+        group_values = ["全部"]
+        observations["group"] = "全部"
+
+    curves = []
+    for group in group_values:
+        subset = observations[observations["group"] == group]
+        curve = _kaplan_meier_curve(subset)
+        curves.append({"group": str(group), **curve})
+
+    logrank = _logrank_test(observations) if group_column else None
+    cox = None
+    if covariate_columns:
+        cox_observations = pd.DataFrame(
+            {"time": times, "event": events},
+            index=data.index,
+        )
+        covariates = data[covariate_columns].copy()
+        cox = _cox_regression(cox_observations, covariates)
+
+    return {
+        "time_column": time_column,
+        "event_column": event_column,
+        "group_column": group_column,
+        "n": int(len(observations)),
+        "events": int(observations["event"].sum()),
+        "censored": int((observations["event"] == 0).sum()),
+        "km_curves": curves,
+        "logrank": logrank,
+        "cox": cox,
+        "note": "事件狀態採 1=事件發生／死亡、0=設限。Cox 模型使用 Efron ties；比例風險假設需另行檢查。",
     }
 
 

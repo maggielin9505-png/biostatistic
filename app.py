@@ -140,7 +140,7 @@ def ensure_automatic_chart(data):
             data,
             {
                 **spec,
-                "palette": "morandi",
+                "palette": "deep",
                 "font_family": "Microsoft JhengHei",
                 "format": "png",
             },
@@ -645,7 +645,7 @@ def render_plots(data):
     plot_type = st.selectbox("圖表類型", ["散佈圖", "直方圖", "箱形圖", "小提琴圖", "長條圖", "相關熱圖"])
     numeric = list(data.select_dtypes(include="number").columns)
     columns = list(data.columns)
-    palette = st.selectbox("Seaborn 配色", ["morandi", "deep", "muted", "pastel", "Set2", "Set3", "colorblind", "husl"])
+    palette = st.selectbox("Seaborn 配色", ["deep", "muted", "pastel", "Set2", "Set3", "colorblind", "husl"])
     if plot_type in ("散佈圖", "直方圖", "箱形圖", "小提琴圖", "長條圖") and not numeric:
         st.warning("目前資料沒有數值欄位可供繪圖。")
         return
@@ -730,22 +730,12 @@ def render_plots(data):
     with plt.rc_context({"font.family": font_family, "font.size": font_size}):
         fig, ax = plt.subplots(figsize=(width, height), layout="constrained")
         sns.set_style("whitegrid", {"grid.color": MORANDI["line"]})
-        morandi_colors = [
-            MORANDI["sage"],
-            MORANDI["blue"],
-            MORANDI["rose"],
-            MORANDI["sand"],
-            "#B8AFC0",
-            "#A9B7B0",
-        ]
-        palette_value = colors if colors else (morandi_colors if palette == "morandi" else palette)
+        palette_value = colors if colors else palette
         plot_style = {"hue": hue, "ax": ax}
         if hue:
             plot_style["palette"] = palette_value
         else:
-            plot_style["color"] = colors[0] if colors else (
-                morandi_colors[0] if palette == "morandi" else sns.color_palette(palette, n_colors=1)[0]
-            )
+            plot_style["color"] = colors[0] if colors else sns.color_palette(palette, n_colors=1)[0]
         if plot_type == "散佈圖":
             sns.scatterplot(data=data, x=x, y=y, **plot_style)
         elif plot_type == "直方圖":

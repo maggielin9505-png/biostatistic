@@ -8,6 +8,7 @@
   const landing = $("#landing");
   const appShell = $("#app-shell");
   let latestData = null;
+  let fieldTypes = new Map();
   let analysisCache = createAnalysisCache();
   let chartUrl = null;
   let smartChartUrl = null;
@@ -23,7 +24,88 @@
   }
 
   function createAnalysisCache() {
-    return { automatic: null, descriptive: null, manualTests: [], correlation: null, chart: null };
+    return {
+      automatic: null,
+      descriptive: null,
+      manualTests: [],
+      survival: [],
+      correlation: null,
+      selected: { automatic: true, descriptive: true, correlation: true },
+      charts: [],
+    };
+  }
+
+  function renderTemporaryResults() {
+    const target = $("#temporary-results");
+    target.replaceChildren();
+    const records = [
+      ...(analysisCache.automatic
+        ? [{
+          name: "自動檢定與探索結果",
+          selected: analysisCache.selected.automatic,
+          setSelected: (value) => { analysisCache.selected.automatic = value; },
+        }]
+        : []),
+      ...(analysisCache.descriptive
+        ? [{
+          name: "描述統計",
+          selected: analysisCache.selected.descriptive,
+          setSelected: (value) => { analysisCache.selected.descriptive = value; },
+        }]
+        : []),
+      ...(analysisCache.correlation
+        ? [{
+          name: "相關分析",
+          selected: analysisCache.selected.correlation,
+          setSelected: (value) => { analysisCache.selected.correlation = value; },
+        }]
+        : []),
+      ...analysisCache.manualTests.map((item) => ({
+        name: `假設檢定：${item.name}`,
+        selected: item.selected !== false,
+        setSelected: (value) => { item.selected = value; },
+      })),
+      ...analysisCache.survival.map((item) => ({
+        name: item.name,
+        selected: item.selected !== false,
+        setSelected: (value) => { item.selected = value; },
+      })),
+      ...analysisCache.charts.map((item) => ({
+        name: `圖表：${item.title}${item.caption ? `（${item.caption}）` : ""}`,
+        selected: item.selected !== false,
+        setSelected: (value) => { item.selected = value; },
+      })),
+    ];
+    if (!records.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "尚無暫存分析結果或圖表。";
+      target.append(empty);
+      return;
+    }
+    records.forEach(({ name, selected, setSelected }) => {
+      const label = document.createElement("label");
+      label.className = "temporary-result-item";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = selected;
+      checkbox.addEventListener("change", () => { setSelected(checkbox.checked); });
+      label.append(checkbox, document.createTextNode(name));
+      target.append(label);
+    });
+  }
+
+  function storeChart(title, caption, blob, key = null) {
+    const chart = key
+      ? analysisCache.charts.find((item) => item.key === key)
+      : null;
+    const item = chart || { key, selected: true };
+    item.title = title;
+    item.caption = caption;
+    item.blob = blob;
+    if (!chart) analysisCache.charts.push(item);
+    renderTemporaryResults();
+    return item;
   }
 
   function escapeHtml(value) {
@@ -212,7 +294,8 @@
     values.forEach((value) => {
       const option = document.createElement("option");
       option.value = String(value);
-      option.textContent = String(value);
+      const type = fieldTypes.get(option.value);
+      option.textContent = type ? `${value}（${type}）` : String(value);
       option.selected = previous.includes(option.value);
       element.append(option);
     });
@@ -257,10 +340,56 @@
     }
   }
 
+  function updateSurvivalFields() {
+    if (!latestData) return;
+    const timeColumn = $("#survival-time").value;
+    const eventColumn = $("#survival-event").value;
+    setOptions(
+      $("#survival-time"),
+      latestData.numeric_columns.filter((column) => column !== eventColumn),
+      "選擇生存時間欄位",
+      true,
+    );
+    const selectedTime = $("#survival-time").value;
+    setOptions(
+      $("#survival-event"),
+      latestData.column_names.filter((column) => column !== selectedTime),
+      "選擇事件狀態欄位",
+      true,
+    );
+    const selectedEvent = $("#survival-event").value;
+    setOptions(
+      $("#survival-group"),
+      [
+        "不分組",
+        ...latestData.column_names.filter(
+          (column) => column !== selectedTime && column !== selectedEvent,
+        ),
+      ],
+      null,
+      true,
+    );
+    setOptions(
+      $("#survival-covariates"),
+      latestData.column_names.filter(
+        (column) => column !== selectedTime && column !== selectedEvent,
+      ),
+      null,
+      true,
+    );
+    if (timeColumn !== selectedTime || eventColumn !== selectedEvent) {
+      updateSurvivalFields();
+    }
+  }
+
   function populateFields(info) {
     const categorical = info.categorical_columns;
     const numeric = info.numeric_columns;
     const all = info.column_names;
+    fieldTypes = new Map([
+      ...numeric.map((column) => [column, "數值／尺度型"]),
+      ...categorical.map((column) => [column, "類別／文字型"]),
+    ]);
     for (const id of [
       "#independent-group",
       "#oneway-group",
@@ -291,6 +420,7 @@
     }
     setOptions($("#correlation-columns"), numeric, null, true);
     setOptions($("#chi-square-columns"), categorical, null, true);
+    updateSurvivalFields();
     setOptions($("#chart-x"), numeric.length ? numeric : all, "選擇欄位");
     setOptions($("#chart-y"), numeric, "選擇欄位");
     setOptions($("#chart-hue"), ["不分組", ...categorical], null);
@@ -335,6 +465,8 @@
   function renderDataset(info) {
     latestData = info;
     analysisCache = createAnalysisCache();
+    $("#survival-results").replaceChildren();
+    renderTemporaryResults();
     $("#data-content").hidden = false;
     $("#export-report").disabled = false;
     $("#report-status").textContent = "已載入資料，可選擇輸出內容並產生交接報告。";
@@ -382,6 +514,7 @@
       const analysis = await api("/api/analysis/automatic", jsonOptions({ session_id: sessionId }));
       if (sequence !== smartAnalysisSequence) return;
       analysisCache.automatic = analysis;
+      renderTemporaryResults();
 
       renderTable($("#smart-numeric-summary"), analysis.numeric_summary);
       renderTable($("#smart-categorical-summary"), analysis.categorical_summary);
@@ -408,18 +541,19 @@
         const chart = await api("/api/plot", jsonOptions({
           session_id: sessionId,
           ...smartChartSpec,
-          palette: "morandi",
+          palette: "deep",
           font_family: $("#chart-font").value,
           format: "png",
         }));
         if (sequence !== smartAnalysisSequence) return;
         if (smartChartUrl) URL.revokeObjectURL(smartChartUrl);
         smartChartUrl = URL.createObjectURL(chart);
-        analysisCache.chart = {
-          title: smartChartSpec.title,
-          caption: smartChartSpec.description,
-          blob: chart,
-        };
+        storeChart(
+          smartChartSpec.title,
+          smartChartSpec.description,
+          chart,
+          "automatic-analysis",
+        );
         chartImage.src = smartChartUrl;
         chartImage.hidden = false;
         chartStatus.textContent = "";
@@ -551,6 +685,8 @@
   $("#mann-whitney-group").addEventListener("change", () => {
     updateGroupChoices("#mann-whitney-group", "#mann-whitney-groups");
   });
+  $("#survival-time").addEventListener("change", updateSurvivalFields);
+  $("#survival-event").addEventListener("change", updateSurvivalFields);
   $("#two-way-factor-a").addEventListener("change", () => updateTwoWayFactors("two-way-factor-a"));
   $("#two-way-factor-b").addEventListener("change", () => updateTwoWayFactors("two-way-factor-b"));
   updateMethodFields("#parametric-method", "parametric-form");
@@ -570,6 +706,7 @@
     if (analysis === "descriptive") {
       const result = await api(`/api/analysis/${analysis}`, jsonOptions(body));
       analysisCache.descriptive = result;
+      renderTemporaryResults();
       const target = $("#descriptive-results");
       target.replaceChildren();
       if (result.numeric.length) {
@@ -597,6 +734,7 @@
       if (body.columns.length < 2) throw new Error("相關分析至少需要選擇兩個數值欄位。");
       const result = await api(`/api/analysis/${analysis}`, jsonOptions(body));
       analysisCache.correlation = result;
+      renderTemporaryResults();
       const target = $("#correlation-results");
       target.innerHTML = '<div class="result-section"><h3>相關係數矩陣</h3><div class="table-wrap" id="correlation-matrix"></div></div><div class="result-section"><h3>成對檢定</h3><div class="table-wrap" id="correlation-tests"></div></div><div class="result-note">p 值為未校正的成對檢定結果；大量比較時請考慮多重比較校正。</div>';
       renderMatrix($("#correlation-matrix"), result.matrix);
@@ -796,12 +934,13 @@
           const result = await api(`/api/analysis/${item.endpoint}`, jsonOptions(item.body));
           entries.push({ ...item, result });
           analysisCache.manualTests = analysisCache.manualTests.filter((test) => test.name !== item.name);
-          analysisCache.manualTests.push({ name: item.name, result });
+          analysisCache.manualTests.push({ name: item.name, result, selected: true });
         } catch (error) {
           entries.push({ ...item, error: error.message });
         }
       }
       renderManualTestResults(family, entries);
+      renderTemporaryResults();
       const failures = entries.filter((entry) => entry.error).length;
       notify(
         failures
@@ -815,6 +954,133 @@
       button.disabled = false;
     }
   }
+
+  function renderSurvivalResult(item) {
+    const result = item.result;
+    const target = $("#survival-results");
+    const section = document.createElement("section");
+    section.className = "result-section";
+    const heading = document.createElement("h3");
+    heading.textContent = item.name;
+    section.append(heading);
+    section.insertAdjacentHTML(
+      "beforeend",
+      resultMetrics(result, [
+        ["n", "有效樣本數"],
+        ["events", "事件數"],
+        ["censored", "設限數"],
+      ]),
+    );
+
+    if (result.logrank) {
+      const logrankHeading = document.createElement("h4");
+      logrankHeading.textContent = "Log-Rank 檢定（組別整體比較）";
+      section.append(logrankHeading);
+      const logrankTable = document.createElement("div");
+      logrankTable.className = "table-wrap";
+      section.append(logrankTable);
+      renderTable(logrankTable, [{
+        統計量: result.logrank.statistic,
+        自由度: result.logrank.df,
+        "p 值": result.logrank.pvalue,
+        組別: result.logrank.groups.join("、"),
+      }], ["統計量", "自由度", "p 值", "組別"]);
+      section.insertAdjacentHTML("beforeend", significance(result.logrank.pvalue));
+    }
+
+    if (result.cox) {
+      const coxHeading = document.createElement("h4");
+      coxHeading.textContent = "Cox 比例風險回歸";
+      section.append(coxHeading);
+      const coxTable = document.createElement("div");
+      coxTable.className = "table-wrap";
+      section.append(coxTable);
+      renderTable(coxTable, result.cox.coefficients, [
+        "共變數",
+        "迴歸係數",
+        "標準誤",
+        "風險比 HR",
+        "HR 95% CI 下限",
+        "HR 95% CI 上限",
+        "p 值",
+      ]);
+      const coxNote = document.createElement("div");
+      coxNote.className = "result-note";
+      const references = Object.entries(result.cox.reference_categories || {})
+        .map(([column, value]) => `${column}=${value}`)
+        .join("、");
+      coxNote.textContent = `Cox 模型有效樣本 ${result.cox.n}，事件 ${result.cox.events}；採用 ${result.cox.ties} ties。${references ? `類別參照組：${references}。` : ""}HR 大於 1 表示較高的瞬時事件風險；比例風險假設需另行檢查。`;
+      section.append(coxNote);
+    }
+
+    result.km_curves.forEach((curve) => {
+      const curveHeading = document.createElement("h4");
+      curveHeading.textContent = `Kaplan–Meier 曲線：${curve.group}`;
+      section.append(curveHeading);
+      const curveTable = document.createElement("div");
+      curveTable.className = "table-wrap";
+      section.append(curveTable);
+      renderTable(curveTable, curve.curve, [
+        "時間",
+        "風險集人數",
+        "事件數",
+        "設限數",
+        "存活率",
+        "95% CI 下限",
+        "95% CI 上限",
+      ]);
+    });
+
+    const plot = document.createElement("img");
+    plot.className = "survival-plot";
+    plot.alt = "Kaplan–Meier 存活曲線及 95% 信賴區間";
+    plot.src = result.plot;
+    section.append(plot);
+    const download = document.createElement("a");
+    download.className = "button button-outline";
+    download.href = result.plot;
+    download.download = "kaplan-meier-survival.png";
+    download.textContent = "下載 Kaplan–Meier 圖（PNG）";
+    section.append(download);
+    const note = document.createElement("div");
+    note.className = "result-note";
+    note.textContent = result.note;
+    section.append(note);
+    target.prepend(section);
+  }
+
+  $("#run-survival").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const time = $("#survival-time").value;
+      const eventColumn = $("#survival-event").value;
+      if (!time || !eventColumn) throw new Error("請選擇生存時間與事件狀態欄位。");
+      if (time === eventColumn) throw new Error("生存時間與事件狀態必須使用不同欄位。");
+      const group = $("#survival-group").value;
+      const covariates = selectedValues($("#survival-covariates"));
+      const result = await api("/api/analysis/survival", jsonOptions({
+        session_id: sessionId,
+        time,
+        event: eventColumn,
+        group: group === "不分組" ? null : group,
+        covariates,
+      }));
+      const item = {
+        name: `存活分析：${time}（事件欄位 ${eventColumn}${group !== "不分組" ? `；分組 ${group}` : ""}）`,
+        result,
+        selected: true,
+      };
+      analysisCache.survival.unshift(item);
+      renderSurvivalResult(item);
+      renderTemporaryResults();
+      notify("存活分析完成，結果已暫存。", true);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   $("#run-parametric").addEventListener("click", (event) => {
     runTestFamily("parametric", event.currentTarget);
@@ -989,7 +1255,7 @@
       $("#chart-title").value = spec.title;
       $("#chart-x-label").value = spec.x_label || "";
       $("#chart-y-label").value = spec.y_label || "";
-      $("#chart-palette").value = "morandi";
+      $("#chart-palette").value = "deep";
       $(".settings-details").open = true;
       $("#render-chart").click();
     } catch (error) {
@@ -1004,16 +1270,17 @@
     const heatmap = chartType === "heatmap";
     const histogram = chartType === "histogram";
     const countPlot = chartType === "count";
+    const regression = chartType === "regression";
     $("#chart-x-wrap").hidden = heatmap;
     $("#chart-y-wrap").hidden = heatmap || histogram || countPlot;
-    $("#chart-hue-wrap").hidden = heatmap;
+    $("#chart-hue-wrap").hidden = heatmap || regression;
     $("#chart-columns-wrap").hidden = !heatmap;
     $("#chart-bins-wrap").hidden = !histogram;
     $("#chart-kde-wrap").hidden = !histogram;
     if (!latestData) return;
     const numeric = latestData.numeric_columns;
     const categorical = latestData.categorical_columns;
-    const categoryPlot = ["box", "violin", "bar", "count"].includes(chartType);
+    const categoryPlot = ["strip", "swarm", "box", "violin", "boxen", "point", "bar", "count"].includes(chartType);
     const xOptions = categoryPlot && categorical.length ? categorical : numeric;
     const previousX = $("#chart-x").value;
     const previousY = $("#chart-y").value;
@@ -1025,7 +1292,7 @@
     }
     if (xOptions.includes(previousX)) $("#chart-x").value = previousX;
     if (numeric.includes(previousY) && previousY !== $("#chart-x").value) $("#chart-y").value = previousY;
-    if (["scatter", "box", "violin", "bar"].includes(chartType) && $("#chart-y").value === $("#chart-x").value) {
+    if (!histogram && !countPlot && !heatmap && $("#chart-y").value === $("#chart-x").value) {
       const alternativeY = numeric.find((column) => column !== $("#chart-x").value);
       if (alternativeY) $("#chart-y").value = alternativeY;
     }
@@ -1065,7 +1332,9 @@
         columns: $("#chart-type").value === "heatmap" ? selectedValues($("#chart-columns")) : null,
         x: $("#chart-x").value,
         y: $("#chart-y").value,
-        hue: $("#chart-hue").value === "不分組" ? null : $("#chart-hue").value,
+        hue: $("#chart-type").value === "regression" || $("#chart-hue").value === "不分組"
+          ? null
+          : $("#chart-hue").value,
         palette: $("#chart-palette").value,
         colors,
         title: $("#chart-title").value,
@@ -1087,11 +1356,11 @@
         format: "png",
       };
       const blob = await api("/api/plot", jsonOptions(body));
-      analysisCache.chart = {
-        title: body.title || "分析圖表",
-        caption: `${body.chart_type} ・ ${body.x || (body.columns || []).join("、")}`,
+      storeChart(
+        body.title || "分析圖表",
+        `${body.chart_type} ・ ${body.x || (body.columns || []).join("、")}`,
         blob,
-      };
+      );
       if (chartUrl) URL.revokeObjectURL(chartUrl);
       chartUrl = URL.createObjectURL(blob);
       $("#chart-image").src = chartUrl;
@@ -1152,13 +1421,16 @@
       if (!latestData) throw new Error("請先載入資料。");
       if (!sections.length) throw new Error("請至少選擇一項報告內容。");
 
-      if ((sections.includes("automatic") || sections.includes("charts")) && !analysisCache.automatic) {
+      if (
+        (sections.includes("automatic") || (sections.includes("charts") && !analysisCache.charts.length))
+        && !analysisCache.automatic
+      ) {
         const analysis = await runSmartAnalysis();
         if (!analysis) throw new Error("自動分析未能完成，請確認資料後重試。");
       }
       if (
         sections.includes("charts")
-        && !analysisCache.chart
+        && !analysisCache.charts.length
         && analysisCache.automatic
         && analysisCache.automatic.chart
       ) {
@@ -1166,11 +1438,11 @@
         const blob = await api("/api/plot", jsonOptions({
           session_id: sessionId,
           ...spec,
-          palette: "morandi",
+          palette: "deep",
           font_family: $("#chart-font").value,
           format: "png",
         }));
-        analysisCache.chart = { title: spec.title, caption: spec.description, blob };
+        storeChart(spec.title, spec.description, blob, "automatic-analysis");
       }
       if (sections.includes("descriptive") && !analysisCache.descriptive) {
         await runAnalysis("descriptive");
@@ -1190,12 +1462,16 @@
         }
       }
 
-      const charts = analysisCache.chart
-        ? [{
-          title: analysisCache.chart.title,
-          caption: analysisCache.chart.caption,
-          image: await blobToDataUrl(analysisCache.chart.blob),
-        }]
+      const charts = sections.includes("charts")
+        ? await Promise.all(
+          analysisCache.charts
+            .filter((chart) => chart.selected)
+            .map(async (chart) => ({
+              title: chart.title,
+              caption: chart.caption,
+              image: await blobToDataUrl(chart.blob),
+            })),
+        )
         : [];
       const format = $("#report-format").value;
       const report = await api("/api/report/export", jsonOptions({
@@ -1205,10 +1481,15 @@
         source: latestData.source,
         sections,
         results: {
-          automatic: analysisCache.automatic,
-          descriptive: analysisCache.descriptive,
-          manual_tests: analysisCache.manualTests,
-          correlation: analysisCache.correlation,
+          automatic: analysisCache.selected.automatic ? analysisCache.automatic : null,
+          descriptive: analysisCache.selected.descriptive ? analysisCache.descriptive : null,
+          manual_tests: sections.includes("manual_tests")
+            ? analysisCache.manualTests.filter((item) => item.selected)
+            : [],
+          survival: sections.includes("survival")
+            ? analysisCache.survival.filter((item) => item.selected)
+            : [],
+          correlation: analysisCache.selected.correlation ? analysisCache.correlation : null,
           charts,
         },
       }));

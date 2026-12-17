@@ -1,6 +1,7 @@
 import base64
 import io
 
+import numpy as np
 import pandas as pd
 import pytest
 from docx import Document
@@ -37,12 +38,16 @@ def test_html_homepage_serves_the_site(client):
     assert b'data-panel="report-panel"' in response.data
     assert b'id="tests-auto-button"' in response.data
     assert b'id="correlation-auto-button"' in response.data
+    assert b'data-panel="survival-panel"' in response.data
     assert b'id="one-sample-values" multiple' in response.data
     assert b'id="paired-t-columns" multiple' in response.data
     assert b'id="two-way-values" multiple' in response.data
     assert b'id="sign-test-columns" multiple' in response.data
     assert b'id="chi-square-columns" multiple' in response.data
     assert b'data-test="categorical-form"' in response.data
+    assert b'value="morandi"' not in response.data
+    for chart_type in (b'value="strip"', b'value="swarm"', b'value="boxen"', b'value="point"', b'value="regression"'):
+        assert chart_type in response.data
     assert b'id="correlation-columns" multiple' in response.data
     assert b'id="chart-auto-button"' in response.data
     assert b'value="manual_tests"' in response.data
@@ -262,6 +267,71 @@ def test_additional_parametric_and_nonparametric_analysis_endpoints(client):
             assert 0 <= result["pvalue"] <= 1
 
 
+def test_survival_analysis_endpoint_and_report(client):
+    rng = np.random.default_rng(42)
+    sample_count = 120
+    DATASETS["survival-session"] = pd.DataFrame(
+        {
+            "time": rng.exponential(scale=10, size=sample_count),
+            "event": rng.binomial(1, 0.65, size=sample_count),
+            "group": np.tile(["A", "B", "C"], sample_count // 3),
+            "age": rng.normal(50, 10, size=sample_count),
+        }
+    )
+    response = client.post(
+        "/api/analysis/survival",
+        json={
+            "session_id": "survival-session",
+            "time": "time",
+            "event": "event",
+            "group": "group",
+            "covariates": ["age", "group"],
+        },
+    )
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["n"] == sample_count
+    assert len(result["km_curves"]) == 3
+    assert result["logrank"]["df"] == 2
+    assert result["cox"]["coefficients"]
+    assert result["cox"]["reference_categories"]["group"] == "A"
+    assert result["plot"].startswith("data:image/png;base64,")
+
+    report = client.post(
+        "/api/report/export",
+        json={
+            "session_id": "survival-session",
+            "format": "docx",
+            "sections": ["survival"],
+            "results": {"survival": [{"name": "time", "result": result}]},
+        },
+    )
+    assert report.status_code == 200
+    document = Document(io.BytesIO(report.data))
+    content = "\n".join(paragraph.text for paragraph in document.paragraphs)
+    content += "\n" + "\n".join(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+    assert "Kaplan–Meier" in content
+    assert "Log-Rank" in content
+    assert "Cox 比例風險回歸" in content
+    assert "類別參照組" in content
+    assert "較高的瞬時事件風險" in content
+    assert len(document.inline_shapes) == 1
+
+
+def test_survival_analysis_rejects_nonbinary_event_state(client):
+    DATASETS["survival-session"] = pd.DataFrame({"time": [1, 2, 3], "event": [1, 2, 0]})
+    response = client.post(
+        "/api/analysis/survival",
+        json={
+            "session_id": "survival-session",
+            "time": "time",
+            "event": "event",
+        },
+    )
+    assert response.status_code == 400
+    assert "1（事件發生／死亡）" in response.get_json()["error"]
+
+
 def test_categorical_tests_and_descriptive_analysis(client):
     load_example(client)
     chi_square = client.post(
@@ -307,13 +377,61 @@ def test_count_plot_supports_categorical_only_chart(client):
             "session_id": "test-session",
             "chart_type": "count",
             "x": "組別",
-            "palette": "morandi",
+            "palette": "deep",
             "format": "png",
         },
     )
     assert response.status_code == 200
     assert response.mimetype == "image/png"
     assert response.data
+
+
+@pytest.mark.parametrize(
+    ("chart_type", "selection"),
+    [
+        ("strip", {"x": "組別", "y": "治療後"}),
+        ("swarm", {"x": "組別", "y": "治療後"}),
+        ("box", {"x": "組別", "y": "治療後"}),
+        ("violin", {"x": "組別", "y": "治療後"}),
+        ("boxen", {"x": "組別", "y": "治療後"}),
+        ("point", {"x": "組別", "y": "治療後"}),
+        ("bar", {"x": "組別", "y": "治療後"}),
+        ("count", {"x": "組別"}),
+        ("histogram", {"x": "治療後"}),
+        ("scatter", {"x": "治療前", "y": "治療後"}),
+        ("regression", {"x": "治療前", "y": "治療後"}),
+        ("heatmap", {"columns": ["治療前", "治療後", "年齡"]}),
+    ],
+)
+def test_plot_endpoint_supports_requested_chart_types(client, chart_type, selection):
+    load_example(client)
+    response = client.post(
+        "/api/plot",
+        json={
+            "session_id": "test-session",
+            "chart_type": chart_type,
+            "palette": "deep",
+            **selection,
+        },
+    )
+    assert response.status_code == 200, response.get_json()
+    assert response.mimetype == "image/png"
+    assert response.data
+
+
+def test_plot_endpoint_rejects_removed_morandi_palette(client):
+    load_example(client)
+    response = client.post(
+        "/api/plot",
+        json={
+            "session_id": "test-session",
+            "chart_type": "scatter",
+            "x": "治療前",
+            "y": "治療後",
+            "palette": "morandi",
+        },
+    )
+    assert response.status_code == 400
 
 
 def test_automatic_analysis_uses_count_chart_for_categorical_data(client):

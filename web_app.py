@@ -48,6 +48,7 @@ from statistics_utils import (
     sign_test,
     single_sample_t_test,
     repeated_measures_anova_test,
+    survival_analysis_test,
     two_way_anova_test,
     wilcoxon_signed_rank_test,
 )
@@ -626,6 +627,30 @@ def run_analysis(analysis):
             result = friedman_test(data, value_columns)
             return jsonify(json_safe(result))
 
+        if analysis == "survival":
+            time_column = required_column(data, body.get("time"), "生存時間欄位")
+            event_column = required_column(data, body.get("event"), "事件狀態欄位")
+            group_value = body.get("group")
+            group_column = (
+                required_column(data, group_value, "分組欄位")
+                if group_value not in (None, "")
+                else None
+            )
+            covariates = body.get("covariates", [])
+            if not isinstance(covariates, list):
+                raise ValueError("Cox 共變數必須以欄位清單指定。")
+            for column in covariates:
+                required_column(data, column, "Cox 共變數")
+            result = survival_analysis_test(
+                data,
+                time_column,
+                event_column,
+                group_column,
+                covariates,
+            )
+            result["plot"] = survival_plot_data_url(result["km_curves"], time_column)
+            return jsonify(json_safe(result))
+
         if analysis == "t-test":
             alternative = body.get("alternative", "two-sided")
             if alternative not in {"two-sided", "greater", "less"}:
@@ -750,7 +775,11 @@ def create_plot():
         x = body.get("x")
         y = body.get("y")
         hue = body.get("hue") or None
-        if chart_type not in {"scatter", "histogram", "box", "violin", "bar", "count", "heatmap"}:
+        chart_types = {
+            "strip", "swarm", "box", "violin", "boxen", "point", "bar", "count",
+            "histogram", "scatter", "regression", "heatmap",
+        }
+        if chart_type not in chart_types:
             raise ValueError("不支援的圖表類型。")
         if chart_type == "heatmap":
             selected_columns = body.get("columns")
@@ -768,17 +797,21 @@ def create_plot():
                 raise ValueError("相關熱圖至少需要選擇兩個數值欄位。")
         else:
             required_column(data, x, "X 軸")
-            if chart_type in {"scatter", "box", "violin", "bar"}:
+            if chart_type in {
+                "scatter", "regression", "strip", "swarm", "box", "violin", "boxen", "point", "bar",
+            }:
                 required_column(data, y, "Y 軸")
                 if not pd.api.types.is_numeric_dtype(data[y]):
                     raise ValueError("Y 軸欄位必須是數值欄位。")
-            if chart_type in {"scatter", "histogram"} and not pd.api.types.is_numeric_dtype(data[x]):
+            if chart_type in {"scatter", "regression", "histogram"} and not pd.api.types.is_numeric_dtype(data[x]):
                 raise ValueError("此圖表的 X 軸欄位必須是數值欄位。")
             if hue:
                 required_column(data, hue, "顏色分組")
+                if chart_type == "regression":
+                    raise ValueError("回歸散佈圖目前不支援顏色分組。")
 
-        palette = body.get("palette", "morandi")
-        valid_palettes = {"morandi", "deep", "muted", "pastel", "Set2", "Set3", "colorblind", "husl"}
+        palette = body.get("palette", "deep")
+        valid_palettes = {"deep", "muted", "pastel", "Set2", "Set3", "colorblind", "husl"}
         custom_colors = body.get("colors") or None
         if custom_colors and (
             not isinstance(custom_colors, list)
@@ -797,9 +830,7 @@ def create_plot():
                 (font for font in ("Microsoft JhengHei", "Noto Sans CJK TC", "DejaVu Sans") if font in installed_fonts),
                 "sans-serif",
             )
-        palette_value = custom_colors if custom_colors else (
-            MORANDI_COLORS if palette == "morandi" else palette
-        )
+        palette_value = custom_colors if custom_colors else palette
         figure_width = min(max(float(body.get("width", 8)), 4), 16)
         figure_height = min(max(float(body.get("height", 5)), 3), 12)
         with plt.rc_context({"font.family": font_family, "font.size": min(max(int(body.get("font_size", 12)), 8), 28)}):
@@ -812,9 +843,7 @@ def create_plot():
                 if hue:
                     plot_style.update({"hue": hue, "palette": palette_value})
                 else:
-                    plot_style["color"] = custom_colors[0] if custom_colors else (
-                        MORANDI_COLORS[0] if palette == "morandi" else sns.color_palette(palette, n_colors=1)[0]
-                    )
+                    plot_style["color"] = custom_colors[0] if custom_colors else sns.color_palette(palette, n_colors=1)[0]
                 if chart_type == "scatter":
                     sns.scatterplot(data=data, x=x, y=y, **plot_style)
                 elif chart_type == "histogram":
@@ -824,10 +853,20 @@ def create_plot():
                     sns.boxplot(data=data, x=x, y=y, **plot_style)
                 elif chart_type == "violin":
                     sns.violinplot(data=data, x=x, y=y, **plot_style)
+                elif chart_type == "strip":
+                    sns.stripplot(data=data, x=x, y=y, **plot_style)
+                elif chart_type == "swarm":
+                    sns.swarmplot(data=data, x=x, y=y, **plot_style)
+                elif chart_type == "boxen":
+                    sns.boxenplot(data=data, x=x, y=y, **plot_style)
+                elif chart_type == "point":
+                    sns.pointplot(data=data, x=x, y=y, errorbar=("ci", 95), **plot_style)
                 elif chart_type == "bar":
                     sns.barplot(data=data, x=x, y=y, errorbar=("ci", 95), **plot_style)
                 elif chart_type == "count":
                     sns.countplot(data=data, x=x, **plot_style)
+                elif chart_type == "regression":
+                    sns.regplot(data=data, x=x, y=y, color=plot_style["color"], ax=ax)
             ax.set_title(str(body.get("title", ""))[:200])
             ax.set_xlabel(str(body.get("x_label", x or ""))[:200])
             ax.set_ylabel(str(body.get("y_label", y or ""))[:200])
@@ -848,12 +887,64 @@ def create_plot():
         return jsonify({"error": str(error)}), 400
 
 
+def survival_plot_data_url(curves, time_column):
+    installed_fonts = {font.name for font in font_manager.fontManager.ttflist}
+    font_family = next(
+        (font for font in ("Microsoft JhengHei", "Noto Sans CJK TC", "DejaVu Sans") if font in installed_fonts),
+        "sans-serif",
+    )
+    with sns.axes_style("whitegrid"), plt.rc_context({"font.family": font_family, "font.size": 10}):
+        figure, axis = plt.subplots(figsize=(8, 5), layout="constrained")
+        colors = sns.color_palette("deep", n_colors=len(curves))
+        for curve, color in zip(curves, colors):
+            points = curve["curve"]
+            times = [point["時間"] for point in points]
+            survival = [point["存活率"] for point in points]
+            lower = [point["95% CI 下限"] for point in points]
+            upper = [point["95% CI 上限"] for point in points]
+            plot_times = [0.0, *times]
+            axis.step(
+                plot_times,
+                [1.0, *survival],
+                where="post",
+                color=color,
+                label=curve["group"],
+            )
+            axis.fill_between(
+                plot_times,
+                [1.0, *lower],
+                [1.0, *upper],
+                step="post",
+                color=color,
+                alpha=0.16,
+            )
+            if curve["censor_times"]:
+                axis.scatter(
+                    [item["時間"] for item in curve["censor_times"]],
+                    [item["存活率"] for item in curve["censor_times"]],
+                    marker="+",
+                    color=color,
+                    zorder=3,
+                )
+        axis.set_title("Kaplan–Meier 存活曲線")
+        axis.set_xlabel(f"{time_column}（時間）")
+        axis.set_ylabel("存活機率")
+        axis.set_ylim(0, 1.05)
+        if len(curves) > 1:
+            axis.legend(title="組別")
+        output = io.BytesIO()
+        figure.savefig(output, format="png", dpi=220, bbox_inches="tight")
+        plt.close(figure)
+    return f"data:image/png;base64,{base64.b64encode(output.getvalue()).decode('ascii')}"
+
+
 REPORT_SECTIONS = {
     "overview",
     "missing",
     "descriptive",
     "automatic",
     "manual_tests",
+    "survival",
     "correlation",
     "charts",
 }
@@ -904,6 +995,24 @@ def report_matrix(heading, matrix):
 
 def report_text(heading, text):
     return {"kind": "text", "heading": heading, "text": text}
+
+
+def report_png_block(heading, caption, data_url):
+    prefix = "data:image/png;base64,"
+    if not isinstance(data_url, str) or not data_url.startswith(prefix) or len(data_url) > 8_000_000:
+        raise ValueError("報告圖表必須是 6 MB 以下的 PNG 圖片。")
+    try:
+        image_data = base64.b64decode(data_url[len(prefix):], validate=True)
+    except ValueError as error:
+        raise ValueError("報告圖表資料無效。") from error
+    if not image_data or len(image_data) > 6 * 1024 * 1024 or not image_data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("報告圖表必須是有效且 6 MB 以下的 PNG 圖片。")
+    return {
+        "kind": "image",
+        "heading": str(heading or "分析圖表")[:200],
+        "caption": str(caption or ""),
+        "image": image_data,
+    }
 
 
 def report_chart(data, chart_type, title, x=None, y=None, columns=None):
@@ -984,6 +1093,8 @@ def test_interpretation(method, pvalue, statistic=None):
     if pvalue < 0.05:
         if "卡方" in method:
             return "在 α = 0.05 下，兩個類別變項呈現統計上的關聯證據；此結果不代表因果關係。"
+        if "Log-Rank" in method:
+            return "在 α = 0.05 下，不同組別的存活曲線有統計差異；仍須配合研究設計判讀。"
         if "相關" in method:
             direction = "正向" if isinstance(statistic, (int, float)) and statistic >= 0 else "負向"
             return f"在 α = 0.05 下，兩個數值變項的{direction}相關達統計顯著；相關不代表因果關係。"
@@ -1281,9 +1392,82 @@ def build_report_blocks(data, selections, results, source):
                         x=first,
                         y=second,
                     )
-            for matrix_key, matrix_title in (("observed", "觀察次數"), ("expected", "預期次數")):
-                if matrix_key in result:
-                    blocks.extend(report_matrix(f"{test_name}：{matrix_title}", result[matrix_key]))
+    if "survival" in selections:
+        survival_results = results.get("survival", [])
+        if not isinstance(survival_results, list):
+            raise ValueError("存活分析結果格式無效。")
+        if not survival_results:
+            blocks.append(report_text("存活分析", "目前尚未執行存活分析。"))
+        for analysis in survival_results:
+            if not isinstance(analysis, dict) or not isinstance(analysis.get("result"), dict):
+                raise ValueError("存活分析結果格式無效。")
+            result = analysis["result"]
+            name = str(analysis.get("name") or "存活分析")
+            blocks.extend(
+                report_table(
+                    f"{name}：資料摘要",
+                    [
+                        {"指標": "生存時間欄位", "結果": result.get("time_column")},
+                        {"指標": "事件狀態欄位", "結果": result.get("event_column")},
+                        {"指標": "分組欄位", "結果": result.get("group_column") or "未分組"},
+                        {"指標": "完整樣本數", "結果": result.get("n")},
+                        {"指標": "事件數", "結果": result.get("events")},
+                        {"指標": "設限數", "結果": result.get("censored")},
+                    ],
+                )
+            )
+            curves = result.get("km_curves", [])
+            if not isinstance(curves, list):
+                raise ValueError("Kaplan–Meier 曲線資料格式無效。")
+            for curve in curves:
+                if not isinstance(curve, dict) or not isinstance(curve.get("curve"), list):
+                    raise ValueError("Kaplan–Meier 曲線資料格式無效。")
+                blocks.extend(
+                    report_table(
+                        f"{name}：Kaplan–Meier 曲線（{curve.get('group', '全部')}）",
+                        curve["curve"],
+                    )
+                )
+            logrank = result.get("logrank")
+            if logrank:
+                blocks.extend(report_table(f"{name}：Log-Rank 檢定", [logrank]))
+                blocks.append(
+                    report_text(
+                        f"判讀：{name}・Log-Rank",
+                        test_interpretation("Log-Rank", logrank.get("pvalue"), logrank.get("statistic")),
+                    )
+                )
+            cox = result.get("cox")
+            if cox:
+                blocks.extend(
+                    report_table(
+                        f"{name}：Cox 比例風險回歸",
+                        [
+                            {"項目": "模型樣本數", "結果": cox.get("n")},
+                            {"項目": "事件數", "結果": cox.get("events")},
+                            {"項目": "ties 處理", "結果": cox.get("ties")},
+                            {"項目": "類別參照組", "結果": cox.get("reference_categories", {})},
+                        ],
+                    )
+                )
+                coefficients = cox.get("coefficients", [])
+                blocks.extend(report_table(f"{name}：Cox 係數與風險比", coefficients))
+                blocks.append(
+                    report_text(
+                        f"{name}：風險比判讀",
+                        "風險比 HR 大於 1 表示較高的瞬時事件風險；小於 1 表示較低風險。"
+                        "請同時檢視 95% 信賴區間與 p 值，並另行檢查比例風險假設。",
+                    )
+                )
+            if result.get("note"):
+                blocks.append(report_text(f"{name}：注意事項", str(result["note"])))
+            blocks.append(
+                report_png_block(
+                    f"{name}：Kaplan–Meier 存活曲線",
+                    "曲線以階梯線呈現存活率，陰影為 95% 信賴區間，十字標記為設限觀測。",
+                    result.get("plot"),
+                )
+            )
 
     if "correlation" in selections:
         correlation = results.get("correlation") or {}
@@ -1341,23 +1525,12 @@ def build_report_blocks(data, selections, results, source):
         for chart in charts:
             if not isinstance(chart, dict):
                 raise ValueError("圖表資料格式無效。")
-            data_url = chart.get("image")
-            prefix = "data:image/png;base64,"
-            if not isinstance(data_url, str) or not data_url.startswith(prefix) or len(data_url) > 8_000_000:
-                raise ValueError("報告圖表必須是 6 MB 以下的 PNG 圖片。")
-            try:
-                image_data = base64.b64decode(data_url[len(prefix):], validate=True)
-            except ValueError as error:
-                raise ValueError("報告圖表資料無效。") from error
-            if not image_data or len(image_data) > 6 * 1024 * 1024 or not image_data.startswith(b"\x89PNG\r\n\x1a\n"):
-                raise ValueError("報告圖表必須是有效且 6 MB 以下的 PNG 圖片。")
             blocks.append(
-                {
-                    "kind": "image",
-                    "heading": str(chart.get("title") or "分析圖表")[:200],
-                    "caption": str(chart.get("caption") or ""),
-                    "image": image_data,
-                }
+                report_png_block(
+                    chart.get("title"),
+                    chart.get("caption"),
+                    chart.get("image"),
+                )
             )
 
     blocks.append(

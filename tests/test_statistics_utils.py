@@ -16,6 +16,7 @@ from statistics_utils import (
     sign_test,
     single_sample_t_test,
     repeated_measures_anova_test,
+    survival_analysis_test,
     two_way_anova_test,
     wilcoxon_signed_rank_test,
 )
@@ -124,6 +125,53 @@ def test_nonparametric_tests_return_valid_statistics():
         assert 0 <= result["pvalue"] <= 1
     assert kruskal["groups"] == 3
     assert friedman["conditions"] == 3
+
+
+def test_survival_analysis_returns_kaplan_meier_and_logrank_results():
+    data = pd.DataFrame(
+        {
+            "time": [1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8],
+            "event": [1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0],
+            "group": ["A"] * 4 + ["B"] * 4 + ["C"] * 4,
+            "age": [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75],
+        }
+    )
+    result = survival_analysis_test(data, "time", "event", "group")
+
+    assert result["n"] == 12
+    assert result["events"] == 6
+    assert len(result["km_curves"]) == 3
+    group_a_curve = result["km_curves"][0]["curve"]
+    assert group_a_curve[0]["存活率"] == pytest.approx(0.75)
+    assert group_a_curve[1]["存活率"] == pytest.approx(0.75)
+    assert result["logrank"]["df"] == 2
+    assert 0 <= result["logrank"]["pvalue"] <= 1
+
+
+def test_survival_analysis_returns_cox_hazard_ratios():
+    rng = np.random.default_rng(42)
+    sample_count = 120
+    data = pd.DataFrame(
+        {
+            "time": rng.exponential(scale=10, size=sample_count),
+            "event": rng.binomial(1, 0.65, size=sample_count),
+            "group": np.tile(["A", "B", "C"], sample_count // 3),
+            "age": rng.normal(50, 10, size=sample_count),
+        }
+    )
+    result = survival_analysis_test(data, "time", "event", "group", ["age", "group"])
+
+    assert result["cox"]["ties"] == "Efron"
+    assert result["cox"]["coefficients"]
+    assert result["cox"]["reference_categories"]["group"] == "A"
+    assert all(0 <= item["p 值"] <= 1 for item in result["cox"]["coefficients"])
+    assert all(item["HR 95% CI 下限"] <= item["HR 95% CI 上限"] for item in result["cox"]["coefficients"])
+
+
+def test_survival_analysis_requires_binary_event_status():
+    data = pd.DataFrame({"time": [1, 2, 3], "event": [1, 2, 0]})
+    with pytest.raises(ValueError, match="1（事件發生／死亡）"):
+        survival_analysis_test(data, "time", "event")
 
 
 def test_chi_square_effect_size_and_categorical_missing_summary():

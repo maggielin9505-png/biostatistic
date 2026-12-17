@@ -84,9 +84,10 @@
       <button class="nav-link active" data-panel="data-panel"><span>01</span> 資料整理</button>
       <button class="nav-link" data-panel="descriptive-panel"><span>02</span> 描述統計</button>
       <button class="nav-link" data-panel="tests-panel"><span>03</span> 假設檢定</button>
-      <button class="nav-link" data-panel="correlation-panel"><span>04</span> 相關分析</button>
-      <button class="nav-link" data-panel="charts-panel"><span>05</span> Seaborn 繪圖</button>
-      <button class="nav-link" data-panel="report-panel"><span>06</span> 交接報告</button>
+      <button class="nav-link" data-panel="survival-panel"><span>04</span> 存活分析</button>
+      <button class="nav-link" data-panel="correlation-panel"><span>05</span> 相關分析</button>
+      <button class="nav-link" data-panel="charts-panel"><span>06</span> Seaborn 繪圖</button>
+      <button class="nav-link" data-panel="report-panel"><span>07</span> 交接報告</button>
     </div>
     <div class="sidebar-note">
       <span class="status-dot"></span>
@@ -265,6 +266,21 @@
       </div>
     </section>
 
+    <section id="survival-panel" class="panel">
+      <div class="page-heading"><div><h1>存活分析 <span class="heading-english">Survival Analysis</span></h1><p>以 Kaplan–Meier 曲線呈現存活率，並可比較組別或估計 Cox 比例風險模型。</p></div></div>
+      <div class="card">
+        <div class="form-grid">
+          <label>生存時間欄位<select id="survival-time"></select><small>需為非負數值；欄名後會標示資料型態。</small></label>
+          <label>事件狀態欄位<select id="survival-event"></select><small>請確認編碼：1＝事件發生／死亡；0＝設限。</small></label>
+          <label>分組欄位（可選）<select id="survival-group"></select><small>選擇後會產生分組 Kaplan–Meier 曲線與整體 Log-Rank 檢定。</small></label>
+          <label>共變數（Cox；可複選）<select id="survival-covariates" multiple size="5"></select><small>數值欄以連續變數納入；類別欄以第一類為參照建立指標變數。</small></label>
+        </div>
+        <div class="result-note">欄位型態是依匯入資料自動辨識，未必等同研究上的測量層級。Cox 比例風險假設需另行檢查。</div>
+        <button id="run-survival" class="button button-primary" type="button">執行存活分析</button>
+        <div id="survival-results" class="results"></div>
+      </div>
+    </section>
+
     <section id="correlation-panel" class="panel">
       <div class="page-heading"><div><h1>相關分析 <span class="heading-english">Correlation Analysis</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>比較數值變項之間的 Pearson、Spearman 或 Kendall 相關。</p></div><button id="correlation-auto-button" class="button button-primary" type="button">一鍵自動分析</button></div>
       <div class="card">
@@ -278,10 +294,10 @@
       <div class="page-heading"><div><h1>圖表繪製 <span class="heading-english">Seaborn Charts</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19 6 2 11-1 16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>調整圖表、字型、座標軸與色彩，並下載 PNG 或 SVG。</p></div><button id="chart-auto-button" class="button button-primary" type="button">自動選擇圖表</button></div>
       <div class="card">
         <div class="form-grid chart-grid">
-          <label>圖表類型<select id="chart-type"><option value="scatter">散佈圖</option><option value="histogram">直方圖</option><option value="box">箱形圖</option><option value="violin">小提琴圖</option><option value="bar">長條圖</option><option value="count">類別次數圖</option><option value="heatmap">相關熱圖</option></select></label>
+          <label>圖表類型<select id="chart-type"><option value="strip">帶狀散點圖</option><option value="swarm">蜂群圖</option><option value="box">盒鬚圖</option><option value="violin">小提琴圖</option><option value="boxen">增強盒鬚圖</option><option value="point">點估計圖</option><option value="bar">長條圖</option><option value="count">計數長條圖</option><option value="histogram">直方圖</option><option value="scatter">散佈圖</option><option value="regression">回歸散佈圖</option><option value="heatmap">熱圖</option></select></label>
           <label id="chart-x-wrap">X 軸<select id="chart-x"></select></label><label id="chart-y-wrap">Y 軸<select id="chart-y"></select></label>
           <label id="chart-hue-wrap">顏色分組<select id="chart-hue"></select></label>
-          <label>Seaborn 配色<select id="chart-palette"><option value="morandi">莫蘭迪（加強彩度）</option><option value="deep">Deep</option><option value="muted">Muted</option><option value="pastel">Pastel</option><option value="Set2">Set2</option><option value="Set3">Set3</option><option value="colorblind">Colorblind</option><option value="husl">HUSL</option></select></label>
+          <label>Seaborn 配色<select id="chart-palette"><option value="deep">Deep</option><option value="muted">Muted</option><option value="pastel">Pastel</option><option value="Set2">Set2</option><option value="Set3">Set3</option><option value="colorblind">Colorblind</option><option value="husl">HUSL</option></select></label>
           <label id="chart-bins-wrap" hidden>直方圖分箱數<input id="chart-bins" type="number" min="5" max="100" value="30"></label>
           <label id="chart-kde-wrap" class="check-label" hidden><input id="chart-kde" type="checkbox"> 疊加 KDE 密度曲線</label>
         </div>
@@ -312,6 +328,7 @@
       <div class="card report-card">
         <div class="card-heading"><div><h2>報告內容</h2><p>各分析區會分段呈現統計數據、對應圖表與白話判讀；報告不會附上原始個人資料列。</p></div><div class="report-selection-actions"><button id="report-select-all" class="button button-outline" type="button">全選</button><button id="report-select-none" class="button button-outline" type="button">清除</button></div></div>
         <div class="report-options">
+          <label><input type="checkbox" name="report-section" value="survival" checked> 存活分析（含曲線與模型結果）</label>
           <label><input type="checkbox" name="report-section" value="overview" checked> 資料概覽</label>
           <label><input type="checkbox" name="report-section" value="missing" checked> 缺失值檢查</label>
           <label><input type="checkbox" name="report-section" value="descriptive" checked> 描述統計</label>
@@ -319,6 +336,10 @@
           <label><input type="checkbox" name="report-section" value="manual_tests" checked> 手動執行的假設檢定</label>
           <label><input type="checkbox" name="report-section" value="correlation" checked> 相關分析</label>
           <label><input type="checkbox" name="report-section" value="charts" checked> 已產生的圖表</label>
+        </div>
+        <div class="temporary-results card-subsection">
+          <div class="card-heading"><div><h3>暫存結果</h3><p>勾選個別分析或圖表，未勾選的項目不會納入報告。</p></div></div>
+          <div id="temporary-results" class="temporary-results-list"><div class="empty-state">尚無暫存分析結果或圖表。</div></div>
         </div>
         <div class="form-grid report-settings">
           <label>報告名稱<input id="report-title" type="text" maxlength="100" value="生物統計分析交接報告"></label>
