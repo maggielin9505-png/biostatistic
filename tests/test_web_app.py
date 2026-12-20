@@ -49,6 +49,10 @@ def test_html_homepage_serves_the_site(client):
     for chart_type in (b'value="strip"', b'value="swarm"', b'value="boxen"', b'value="point"', b'value="regression"'):
         assert chart_type in response.data
     assert b'id="correlation-columns" multiple' in response.data
+    assert b'id="binary-source-column"' in response.data
+    assert b'id="survival-event"' in response.data
+    assert "事件狀態選單只會列出已編碼為 0／1".encode() in response.data
+    assert "按住 Ctrl".encode() not in response.data
     assert b'id="chart-auto-button"' in response.data
     assert b'value="manual_tests"' in response.data
     assert '<div class="page-heading"><div><span class="eyebrow">' not in html
@@ -92,6 +96,77 @@ def test_upload_missing_value_handling_and_csv_download(client):
     download = client.get("/api/data/upload-session/download")
     assert download.status_code == 200
     assert b"value" in download.data
+
+
+def test_binary_event_encoding_maps_categories_and_preserves_missing_values(client):
+    uploaded = client.post(
+        "/api/data",
+        data={
+            "session_id": "event-encoding-session",
+            "file": (
+                io.BytesIO(b"status,time\nDied,5\nCensored,8\nDied,10\n,12\n"),
+                "study.csv",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+    info = uploaded.get_json()
+    assert info["binary_categories"]["status"] == ["Died", "Censored"]
+    assert "status" not in info["event_columns"]
+
+    encoded = client.post(
+        "/api/data/encode-event",
+        json={
+            "session_id": "event-encoding-session",
+            "column": "status",
+            "event_value": "Died",
+            "censored_value": "Censored",
+        },
+    )
+    assert encoded.status_code == 200
+    result = encoded.get_json()
+    assert "status" in result["event_columns"]
+    assert [row["status"] for row in result["preview"]] == [1, 0, 1, None]
+    assert DATASETS["event-encoding-session"]["status"].tolist()[:3] == [1, 0, 1]
+    assert pd.isna(DATASETS["event-encoding-session"]["status"].iloc[3])
+    analysis = client.post(
+        "/api/analysis/survival",
+        json={
+            "session_id": "event-encoding-session",
+            "time": "time",
+            "event": "status",
+        },
+    )
+    assert analysis.status_code == 200
+    assert analysis.get_json()["events"] == 2
+
+
+def test_binary_event_encoding_requires_two_distinct_levels_and_complete_mapping(client):
+    load_example(client)
+    invalid_levels = client.post(
+        "/api/data/encode-event",
+        json={
+            "session_id": "test-session",
+            "column": "治療前",
+            "event_value": "10.2",
+            "censored_value": "9.8",
+        },
+    )
+    assert invalid_levels.status_code == 400
+    assert "恰有兩種" in invalid_levels.get_json()["error"]
+
+    invalid_mapping = client.post(
+        "/api/data/encode-event",
+        json={
+            "session_id": "test-session",
+            "column": "性別",
+            "event_value": "女",
+            "censored_value": "女",
+        },
+    )
+    assert invalid_mapping.status_code == 400
+    assert "分別指定" in invalid_mapping.get_json()["error"]
 
 
 def test_drop_rows_only_uses_selected_columns_and_preserves_unrelated_missing_values(client):

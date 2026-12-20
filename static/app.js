@@ -300,7 +300,54 @@
       element.append(option);
     });
     if (!multiple && !element.value && values.length) element.selectedIndex = placeholder ? 1 : 0;
+    if (multiple) syncMultiSelect(element);
   }
+
+  function syncMultiSelect(select) {
+    const list = select.nextElementSibling;
+    if (!list || !list.classList.contains("multi-select-options")) return;
+    list.replaceChildren();
+    Array.from(select.options).forEach((option) => {
+      const row = document.createElement("div");
+      row.className = "multi-select-option";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = option.selected;
+      checkbox.setAttribute("aria-label", `${select.dataset.label || "選項"}：${option.textContent}`);
+      const text = document.createElement("span");
+      text.textContent = option.textContent;
+      text.addEventListener("click", () => checkbox.click());
+      checkbox.addEventListener("change", () => {
+        option.selected = checkbox.checked;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      row.append(checkbox, text);
+      list.append(row);
+    });
+  }
+
+  function initializeMultiSelects() {
+    $$("select[multiple]").forEach((select) => {
+      const parentLabel = select.closest("label");
+      const labelText = parentLabel
+        ? Array.from(parentLabel.childNodes)
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.textContent.trim())
+          .join(" ")
+          .trim()
+        : "選項";
+      select.dataset.label = labelText;
+      select.classList.add("multi-select-source");
+      const list = document.createElement("div");
+      list.className = "multi-select-options";
+      list.setAttribute("role", "group");
+      list.setAttribute("aria-label", labelText);
+      select.insertAdjacentElement("afterend", list);
+      syncMultiSelect(select);
+    });
+  }
+
+  initializeMultiSelects();
 
   function selectedValues(element) {
     return Array.from(element.selectedOptions).map((option) => option.value);
@@ -309,6 +356,7 @@
   function selectDefaults(element, count) {
     if (selectedValues(element).length) return;
     Array.from(element.options).slice(0, count).forEach((option) => { option.selected = true; });
+    syncMultiSelect(element);
   }
 
   function updateGroupChoices(groupId, groupsId) {
@@ -320,7 +368,27 @@
     setOptions($(groupsId), groups, null, true);
     if (!selectedValues($(groupsId)).length) {
       Array.from($(groupsId).options).slice(0, 2).forEach((option) => { option.selected = true; });
+      syncMultiSelect($(groupsId));
     }
+  }
+
+  function updateBinaryEncodingFields() {
+    const categories = latestData ? latestData.binary_categories : {};
+    const columnSelect = $("#binary-source-column");
+    setOptions(columnSelect, Object.keys(categories), "選擇二元類別欄位", true);
+    const levels = columnSelect.value ? categories[columnSelect.value] : [];
+    setOptions($("#binary-event-value"), levels, "選擇事件類別");
+    setOptions($("#binary-censor-value"), levels, "選擇設限類別");
+    $("#binary-event-value").selectedIndex = 0;
+    $("#binary-censor-value").selectedIndex = 0;
+    updateBinaryEncodingButton();
+  }
+
+  function updateBinaryEncodingButton() {
+    $("#encode-event-button").disabled = !$("#binary-source-column").value
+      || !$("#binary-event-value").value
+      || !$("#binary-censor-value").value
+      || $("#binary-event-value").value === $("#binary-censor-value").value;
   }
 
   function updateMethodFields(selectId, formId) {
@@ -342,19 +410,17 @@
 
   function updateSurvivalFields() {
     if (!latestData) return;
-    const timeColumn = $("#survival-time").value;
-    const eventColumn = $("#survival-event").value;
     setOptions(
       $("#survival-time"),
-      latestData.numeric_columns.filter((column) => column !== eventColumn),
+      latestData.numeric_columns,
       "選擇生存時間欄位",
       true,
     );
-    const selectedTime = $("#survival-time").value;
+    const timeColumn = $("#survival-time").value;
     setOptions(
       $("#survival-event"),
-      latestData.column_names.filter((column) => column !== selectedTime),
-      "選擇事件狀態欄位",
+      latestData.event_columns.filter((column) => column !== timeColumn),
+      "先於資料整理編碼為 0／1",
       true,
     );
     const selectedEvent = $("#survival-event").value;
@@ -363,7 +429,7 @@
       [
         "不分組",
         ...latestData.column_names.filter(
-          (column) => column !== selectedTime && column !== selectedEvent,
+          (column) => column !== timeColumn && column !== selectedEvent,
         ),
       ],
       null,
@@ -372,23 +438,26 @@
     setOptions(
       $("#survival-covariates"),
       latestData.column_names.filter(
-        (column) => column !== selectedTime && column !== selectedEvent,
+        (column) => column !== timeColumn && column !== selectedEvent,
       ),
       null,
       true,
     );
-    if (timeColumn !== selectedTime || eventColumn !== selectedEvent) {
-      updateSurvivalFields();
-    }
+    $("#survival-event").disabled = latestData.event_columns.length === 0;
   }
 
   function populateFields(info) {
     const categorical = info.categorical_columns;
     const numeric = info.numeric_columns;
     const all = info.column_names;
+    const binaryColumns = Object.keys(info.binary_categories || {});
+    const eventColumns = new Set(info.event_columns || []);
     fieldTypes = new Map([
-      ...numeric.map((column) => [column, "數值／尺度型"]),
-      ...categorical.map((column) => [column, "類別／文字型"]),
+      ...all.map((column) => {
+        if (eventColumns.has(column)) return [column, "二元狀態（0／1）"];
+        if (binaryColumns.includes(column)) return [column, "二元類別（需編碼）"];
+        return [column, numeric.includes(column) ? "數值／尺度型" : "類別／文字型"];
+      }),
     ]);
     for (const id of [
       "#independent-group",
@@ -425,6 +494,7 @@
     setOptions($("#chart-y"), numeric, "選擇欄位");
     setOptions($("#chart-hue"), ["不分組", ...categorical], null);
     setOptions($("#clean-columns"), all, null, true);
+    updateBinaryEncodingFields();
     selectDefaults($("#one-sample-values"), 1);
     selectDefaults($("#independent-values"), 1);
     selectDefaults($("#paired-t-columns"), 2);
@@ -438,6 +508,7 @@
         Array.from($("#ancova-covariates").options).forEach((option) => {
           option.selected = option.value === covariate;
         });
+        syncMultiSelect($("#ancova-covariates"));
       }
     }
     selectDefaults($("#repeated-anova-columns"), 2);
@@ -585,6 +656,7 @@
       Array.from($("#chart-columns").options).forEach((option) => {
         option.selected = selectedColumns.has(option.value);
       });
+      syncMultiSelect($("#chart-columns"));
     }
     $("#chart-title").value = smartChartSpec.title;
     $("#chart-x-label").value = smartChartSpec.x_label || "";
@@ -645,7 +717,7 @@
       drop_rows: ["判斷缺失值的欄位", "只要所選欄位有缺失，就刪除該列；其他欄位的缺失不會影響。"],
       drop_columns: ["檢查欄位", "只會刪除所選欄位中含缺失值的欄位。"],
     };
-    const [label, help] = labels[method] || ["套用欄位", "不選欄位代表套用所有欄位。多選時按住 Ctrl（Mac 按 Cmd）點選。"];
+    const [label, help] = labels[method] || ["套用欄位", "不選欄位代表套用所有欄位。可直接勾選不同欄位。"];
     $("#clean-columns-label").firstChild.textContent = `${label} `;
     $("#clean-columns-help").textContent = help;
   });
@@ -687,6 +759,27 @@
   });
   $("#survival-time").addEventListener("change", updateSurvivalFields);
   $("#survival-event").addEventListener("change", updateSurvivalFields);
+  $("#binary-source-column").addEventListener("change", updateBinaryEncodingFields);
+  ["#binary-event-value", "#binary-censor-value"].forEach((selector) => {
+    $(selector).addEventListener("change", updateBinaryEncodingButton);
+  });
+  $("#encode-event-button").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const info = await api("/api/data/encode-event", jsonOptions({
+        session_id: sessionId,
+        column: $("#binary-source-column").value,
+        event_value: $("#binary-event-value").value,
+        censored_value: $("#binary-censor-value").value,
+      }));
+      renderDataset(info);
+      notify("事件狀態已轉換：1＝事件發生／死亡，0＝設限。", true);
+    } catch (error) {
+      notify(error.message);
+      updateBinaryEncodingFields();
+    }
+  });
   $("#two-way-factor-a").addEventListener("change", () => updateTwoWayFactors("two-way-factor-a"));
   $("#two-way-factor-b").addEventListener("change", () => updateTwoWayFactors("two-way-factor-b"));
   updateMethodFields("#parametric-method", "parametric-form");
@@ -1251,6 +1344,7 @@
         Array.from($("#chart-columns").options).forEach((option) => {
           option.selected = selectedColumns.has(option.value);
         });
+        syncMultiSelect($("#chart-columns"));
       }
       $("#chart-title").value = spec.title;
       $("#chart-x-label").value = spec.x_label || "";
@@ -1289,6 +1383,7 @@
     setOptions($("#chart-columns"), numeric, null, true);
     if (heatmap && !selectedValues($("#chart-columns")).length) {
       Array.from($("#chart-columns").options).slice(0, 12).forEach((option) => { option.selected = true; });
+      syncMultiSelect($("#chart-columns"));
     }
     if (xOptions.includes(previousX)) $("#chart-x").value = previousX;
     if (numeric.includes(previousY) && previousY !== $("#chart-x").value) $("#chart-y").value = previousY;

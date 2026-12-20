@@ -154,10 +154,20 @@
           <div class="card-heading"><div><h3>處理缺失值</h3><p>處理後資料會用於後續分析，可隨時重新上傳原始檔案。</p></div></div>
           <div class="form-grid clean-grid">
             <label>處理方式<select id="clean-method"><option value="keep">保留原狀</option><option value="drop_rows">刪除含缺失值的列</option><option value="drop_columns">刪除含缺失值的欄</option><option value="mean">平均數補值（數值欄）</option><option value="median">中位數補值（數值欄）</option><option value="mode">眾數補值</option><option value="constant">指定常數補值</option></select></label>
-            <label id="clean-columns-label">判斷欄位 <select id="clean-columns" multiple size="4"></select><small id="clean-columns-help">不選欄位代表套用所有欄位。多選時按住 Ctrl（Mac 按 Cmd）點選。</small></label>
+            <label id="clean-columns-label">判斷欄位 <select id="clean-columns" multiple size="4"></select><small id="clean-columns-help">不選欄位代表套用所有欄位。</small></label>
             <label id="constant-wrap" hidden>補值常數<input id="constant-value" type="text" value="未提供"></label>
             <button id="clean-button" class="button button-primary">套用處理</button>
           </div>
+        </div>
+        <div class="card cleaning-card">
+          <div class="card-heading"><div><h3>事件狀態二元編碼</h3><p>選擇恰有兩種非缺失類別的欄位，明確指定事件與設限後轉成 1／0。</p></div></div>
+          <div class="form-grid binary-encode-grid">
+            <label>待編碼欄位<select id="binary-source-column"></select></label>
+            <label>1＝事件發生／死亡<select id="binary-event-value"></select></label>
+            <label>0＝設限<select id="binary-censor-value"></select></label>
+            <button id="encode-event-button" class="button button-primary" type="button" disabled>轉換為二元狀態</button>
+          </div>
+          <div class="result-note">轉換會更新目前資料；非缺失值將依指定對應轉成 1 或 0，原有缺失值保留。事件狀態選單只會列出已編碼為 0／1 的欄位。</div>
         </div>
         <div class="card table-card"><div class="card-heading"><div><h3>資料預覽</h3><p>顯示前 100 列。</p></div></div><div id="preview-table" class="table-wrap"></div></div>
       </div>
@@ -193,7 +203,7 @@
         <div class="form-grid test-method-fields" data-method="independent-t" hidden>
           <label>分組欄位<select id="independent-group"></select></label>
           <label>數值結果欄位（可複選）<select id="independent-values" multiple size="5"></select></label>
-          <label>比較組別（選兩組）<select id="independent-groups" multiple size="4"></select><small>多選按住 Ctrl（Mac 按 Cmd）點選。</small></label>
+          <label>比較組別（選兩組）<select id="independent-groups" multiple size="4"></select></label>
           <label>對立假設<select id="independent-alternative"><option value="two-sided">雙尾：不相等</option><option value="greater">第一組較大</option><option value="less">第一組較小</option></select></label>
           <label class="check-label"><input type="checkbox" id="independent-equal-var"> 假設變異數相等（Student；未勾選為 Welch）</label>
         </div>
@@ -258,7 +268,7 @@
       <div id="categorical-form" class="card test-form">
         <div class="card-heading"><div><h2>卡方獨立性檢定</h2><p>選擇兩個以上類別欄位，一次執行所有欄位配對；2×2 表可選擇 Yates 連續性校正。</p></div></div>
         <div class="form-grid">
-          <label>類別欄位（至少兩個）<select id="chi-square-columns" multiple size="5"></select><small>預設選取前兩欄；多選時按住 Ctrl（Mac 按 Cmd）點選。</small></label>
+          <label>類別欄位（至少兩個）<select id="chi-square-columns" multiple size="5"></select><small>預設選取前兩欄；可直接勾選不同欄位。</small></label>
           <label class="check-label"><input type="checkbox" id="chi-square-correction" checked> 2×2 列聯表使用 Yates 連續性校正</label>
           <button id="run-chi-square" class="button button-primary" type="button">執行卡方檢定</button>
         </div>
@@ -271,7 +281,7 @@
       <div class="card">
         <div class="form-grid">
           <label>生存時間欄位<select id="survival-time"></select><small>需為非負數值；欄名後會標示資料型態。</small></label>
-          <label>事件狀態欄位<select id="survival-event"></select><small>請確認編碼：1＝事件發生／死亡；0＝設限。</small></label>
+          <label>事件狀態欄位<select id="survival-event"></select><small>僅顯示已編碼的二元欄位：1＝事件發生／死亡；0＝設限。請先於資料整理確認類別對應。</small></label>
           <label>分組欄位（可選）<select id="survival-group"></select><small>選擇後會產生分組 Kaplan–Meier 曲線與整體 Log-Rank 檢定。</small></label>
           <label>共變數（Cox；可複選）<select id="survival-covariates" multiple size="5"></select><small>數值欄以連續變數納入；類別欄以第一類為參照建立指標變數。</small></label>
         </div>
@@ -285,7 +295,7 @@
       <div class="page-heading"><div><h1>相關分析 <span class="heading-english">Correlation Analysis</span><span class="heading-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span></h1><p>比較數值變項之間的 Pearson、Spearman 或 Kendall 相關。</p></div><button id="correlation-auto-button" class="button button-primary" type="button">一鍵自動分析</button></div>
       <div class="card">
         <div class="form-grid"><label>相關係數<select id="correlation-method"><option value="pearson">Pearson</option><option value="spearman">Spearman</option><option value="kendall">Kendall</option></select></label>
-          <label>分析欄位<select id="correlation-columns" multiple size="6"></select><small>至少兩個數值欄位；預設選取全部。多選時按住 Ctrl（Mac 按 Cmd）點選。</small></label>
+          <label>分析欄位<select id="correlation-columns" multiple size="6"></select><small>至少兩個數值欄位；預設選取全部，可直接勾選欄位。</small></label>
           <button class="button button-primary" data-analysis="correlation">執行相關分析</button></div><div id="correlation-results" class="results"></div>
       </div>
     </section>

@@ -133,6 +133,17 @@ def read_dataset(content: bytes, suffix: str, sheet_name: str | None = None) -> 
 
 def dataset_info(data: pd.DataFrame, source: str) -> dict:
     missing = data.isna().sum()
+    binary_categories = {}
+    event_columns = []
+    for column in data.columns:
+        values = data[column].dropna().unique()
+        labels = [str(value) for value in values]
+        if len(values) == 2 and len(set(labels)) == 2:
+            binary_categories[str(column)] = labels
+        if pd.api.types.is_numeric_dtype(data[column]):
+            numeric_values = set(pd.to_numeric(data[column].dropna(), errors="coerce").unique())
+            if numeric_values == {0, 1}:
+                event_columns.append(str(column))
     return {
         "source": source,
         "rows": len(data),
@@ -140,6 +151,8 @@ def dataset_info(data: pd.DataFrame, source: str) -> dict:
         "column_names": [str(column) for column in data.columns],
         "numeric_columns": [str(column) for column in data.select_dtypes(include="number").columns],
         "categorical_columns": [str(column) for column in data.select_dtypes(exclude="number").columns],
+        "binary_categories": binary_categories,
+        "event_columns": event_columns,
         "missing": [
             {
                 "column": str(column),
@@ -256,6 +269,34 @@ def clean_data():
             raise ValueError("處理後沒有剩餘資料，原資料未變更；請改選欄位或處理方式。")
         DATASETS[session_id] = data
         return jsonify(dataset_info(data, "處理後資料"))
+    except (ValueError, TypeError, KeyError) as error:
+        return jsonify({"error": str(error)}), 400
+
+
+@app.post("/api/data/encode-event")
+def encode_event_status():
+    try:
+        body = request.get_json(force=True)
+        session_id = body.get("session_id")
+        data = get_dataset(session_id).copy()
+        column = required_column(data, body.get("column"), "事件狀態欄位")
+        values = data[column].dropna().unique()
+        labels = [str(value) for value in values]
+        if len(values) != 2 or len(set(labels)) != 2:
+            raise ValueError("事件狀態欄位必須恰有兩種不同的非缺失類別。")
+        event_value = body.get("event_value")
+        censored_value = body.get("censored_value")
+        if (
+            not isinstance(event_value, str)
+            or not isinstance(censored_value, str)
+            or event_value == censored_value
+            or {event_value, censored_value} != set(labels)
+        ):
+            raise ValueError("請將兩種不同類別分別指定為事件發生／死亡與設限。")
+        mapped = data[column].astype("string").map({event_value: 1, censored_value: 0})
+        data[column] = mapped.astype("Int64")
+        DATASETS[session_id] = data
+        return jsonify(dataset_info(data, "已編碼事件狀態"))
     except (ValueError, TypeError, KeyError) as error:
         return jsonify({"error": str(error)}), 400
 
