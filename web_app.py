@@ -61,6 +61,11 @@ DATASETS: dict[str, pd.DataFrame] = {}
 MAX_DATASETS = 100
 ALLOWED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
 MORANDI_COLORS = ["#B86689", "#D8B3C5", "#976B85", "#899AAF", "#D1D8DE", "#C58CA7"]
+LOCAL_PATIENT_SAMPLE_FILES = {
+    "original": Path(__file__).resolve().parent / "測試檔案" / "patient dirty (1).xls",
+    "cleaned": Path(__file__).resolve().parent / "測試檔案" / "pancreatic_cancer_patient (3).xlsx",
+}
+app.config["ENABLE_LOCAL_PATIENT_SAMPLES"] = False
 
 
 def json_safe(value):
@@ -174,7 +179,10 @@ def required_column(data: pd.DataFrame, name: str, label: str | None = None) -> 
 
 @app.get("/")
 def home():
-    return render_template("index.html")
+    return render_template(
+        "index.html",
+        local_patient_samples_enabled=app.config["ENABLE_LOCAL_PATIENT_SAMPLES"],
+    )
 
 
 @app.post("/api/workbook/sheets")
@@ -220,6 +228,31 @@ def example_data():
     session_id = session_id or str(uuid.uuid4())
     DATASETS[session_id] = data
     return jsonify({"session_id": session_id, **dataset_info(data, "範例資料")})
+
+
+@app.post("/api/example/patient-data")
+def local_patient_example_data():
+    if not app.config["ENABLE_LOCAL_PATIENT_SAMPLES"]:
+        return jsonify({"error": "本機病患範例僅能在本機 Flask 開發伺服器使用。"}), 404
+    try:
+        body = request.get_json(force=True)
+        sample_name = body.get("sample")
+        if not isinstance(sample_name, str) or sample_name not in LOCAL_PATIENT_SAMPLE_FILES:
+            raise ValueError("指定的本機範例不存在。")
+        path = LOCAL_PATIENT_SAMPLE_FILES[sample_name]
+        if not path.is_file():
+            return jsonify({"error": f"本機範例檔案不存在：{path.name}。"}), 404
+        data = read_dataset(path.read_bytes(), path.suffix.lower())
+        session_id = body.get("session_id") or str(uuid.uuid4())
+        if not isinstance(session_id, str) or len(session_id) > 80:
+            raise ValueError("無效的資料工作階段識別碼。")
+        if session_id not in DATASETS and len(DATASETS) >= MAX_DATASETS:
+            raise ValueError("目前工作階段數量已達上限，請稍後再試。")
+        DATASETS[session_id] = data
+        label = "本機範例：原始資料（含缺失值）" if sample_name == "original" else "本機範例：刪除 NA 後資料"
+        return jsonify({"session_id": session_id, **dataset_info(data, label)})
+    except (ValueError, OSError, ImportError, pd.errors.ParserError) as error:
+        return jsonify({"error": str(error)}), 400
 
 
 @app.post("/api/data/clean")
@@ -1721,4 +1754,7 @@ def request_too_large(_error):
 
 
 if __name__ == "__main__":
+    app.config["ENABLE_LOCAL_PATIENT_SAMPLES"] = all(
+        path.is_file() for path in LOCAL_PATIENT_SAMPLE_FILES.values()
+    )
     app.run(host="127.0.0.1", port=8000, debug=False)

@@ -19,6 +19,9 @@
       <span class="star star-five">✧</span>
       <span class="star star-butterfly"><svg class="outline-butterfly" viewBox="0 0 64 64" aria-hidden="true"><path d="M31 29C23 21 12 15 7 19c-5 4-1 16 8 19 6 2 11-1 16-5M33 29c8-8 19-14 24-10 5 4 1 16-8 19-6 2-11-1-16-5M31 35c-6 2-12 6-12 11 0 6 8 7 13 0M33 35c6 2 12 6 12 11 0 6-8 7-13 0M32 27v25M30 27c-2-5-5-7-8-8M34 27c2-5 5-7 8-8"/></svg></span>
       <span class="star star-note">♫</span>
+      <span class="holiday-snowflake snowflake-one">❄</span>
+      <span class="holiday-snowflake snowflake-two">✼</span>
+      <span class="holiday-snowflake snowflake-three">❅</span>
       <span class="dot-art dot-star landing-dot-star"></span>
       <span class="dot-art dot-note landing-dot-note"><i class="dot-note-piece dot-note-stem"></i><i class="dot-note-piece dot-note-head"></i><i class="dot-note-piece dot-note-flag"></i></span>
     </div>
@@ -35,6 +38,10 @@
         <div class="landing-kicker"><span>01</span> BIOSTATISTICS / INSIGHT ENGINE</div>
         <h1 id="landing-title">Make Data<br>Make <span>Sense</span></h1>
         <p class="landing-description">從原始資料到統計洞察，將繁複分析整理成清楚、可靠的研究線索。</p>
+        <div class="holiday-greeting" aria-label="Holiday edition">
+          <svg viewBox="0 0 40 48" aria-hidden="true"><path d="M20 3 16 12h3l-7 9h5L9 31h8v9h6v-9h8l-8-10h5l-7-9h3z" fill="#728b7d"/><path d="M20 3 18.5 7h3z" fill="#d8c6a1"/><circle cx="16" cy="23" r="1.5" fill="#c58b9f"/><circle cx="24" cy="29" r="1.5" fill="#c6d1d8"/><path d="M15 42h10" stroke="#9c8c82" stroke-width="2" stroke-linecap="round"/></svg>
+          <span>SEASON'S GREETINGS <i>✦</i></span>
+        </div>
         <div class="landing-capabilities">
           <span><i>01</i> 資料整理</span>
           <span><i>02</i> 統計檢定</span>
@@ -119,7 +126,14 @@
         <div class="upload-icon">↑</div>
         <div class="upload-copy"><h2>匯入資料檔案</h2><p>支援 CSV、Excel（.xlsx、.xls），最多 200 MB。</p></div>
         <label class="button button-outline file-button">選擇檔案<input id="file-input" type="file" accept=".csv,.xlsx,.xls"></label>
-        <button id="example-button" class="button button-soft">載入範例</button>
+        <button id="example-button" class="button button-soft">載入一般範例</button>
+        {% if local_patient_samples_enabled %}
+        <div class="local-sample-buttons" aria-label="本機病患資料範例">
+          <button id="patient-original-example-button" class="button button-soft" type="button">病患原始資料（本機）</button>
+          <button id="patient-cleaned-example-button" class="button button-soft" type="button">刪除 NA 後資料（本機）</button>
+          <small>僅在本機載入，不會納入 GitHub 或公開部署。</small>
+        </div>
+        {% endif %}
         <div id="upload-filename" class="upload-filename">尚未選擇檔案</div>
         <div id="sheet-row" class="sheet-row" hidden><label for="sheet-select">Excel 工作表</label><select id="sheet-select"></select></div>
         <button id="upload-button" class="button button-primary" disabled>載入資料</button>

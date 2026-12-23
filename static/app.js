@@ -710,6 +710,35 @@
     } catch (error) { notify(error.message); }
   });
 
+  for (const [buttonId, sample, label] of [
+    ["#patient-original-example-button", "original", "病患原始資料（含缺失值）"],
+    ["#patient-cleaned-example-button", "cleaned", "刪除 NA 後資料"],
+  ]) {
+    const button = $(buttonId);
+    if (!button) continue;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const info = await api("/api/example/patient-data", jsonOptions({
+          session_id: sessionId,
+          sample,
+        }));
+        renderDataset(info);
+        const missingCells = info.missing.reduce((total, item) => total + item.count, 0);
+        notify(
+          missingCells
+            ? `${label}已從本機載入；仍有 ${missingCells} 個缺失儲存格，請先查看缺失值檢查。`
+            : `${label}已從本機載入，未辨識到缺失值。`,
+          true,
+        );
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
   $("#clean-method").addEventListener("change", () => {
     const method = $("#clean-method").value;
     $("#constant-wrap").hidden = method !== "constant";

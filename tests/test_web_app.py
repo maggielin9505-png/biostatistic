@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from docx import Document
 
+import web_app
 from web_app import DATASETS, app
 
 
@@ -33,6 +34,9 @@ def test_html_homepage_serves_the_site(client):
     assert b"Seaborn" in response.data
     assert b'id="landing"' in response.data
     assert b'class="landing-stars"' in response.data
+    assert b'class="holiday-snowflake snowflake-one"' in response.data
+    assert b'class="holiday-greeting"' in response.data
+    assert b'id="patient-original-example-button"' not in response.data
     assert response.data.count(b'class="outline-butterfly"') == 8
     assert response.data.count(b'class="heading-butterfly"') == 6
     assert b'data-panel="report-panel"' in response.data
@@ -72,6 +76,60 @@ def test_html_homepage_serves_the_site(client):
     assert b"Sense" in response.data
     assert b">Start</span>" in response.data
     assert 'class="cta-arrow">✦'.encode() in response.data
+
+
+def test_local_patient_examples_are_disabled_by_default(client):
+    response = client.post(
+        "/api/example/patient-data",
+        json={"session_id": "test-session", "sample": "original"},
+    )
+    assert response.status_code == 404
+    assert "本機病患範例" in response.get_json()["error"]
+
+
+def test_local_patient_examples_load_only_when_enabled(client, monkeypatch, tmp_path):
+    original_path = tmp_path / "patient dirty (1).xls"
+    cleaned_path = tmp_path / "pancreatic_cancer_patient (3).xlsx"
+    original_path.touch()
+    cleaned_path.touch()
+    monkeypatch.setitem(app.config, "ENABLE_LOCAL_PATIENT_SAMPLES", True)
+    monkeypatch.setattr(
+        web_app,
+        "LOCAL_PATIENT_SAMPLE_FILES",
+        {"original": original_path, "cleaned": cleaned_path},
+    )
+    monkeypatch.setattr(
+        web_app,
+        "read_dataset",
+        lambda content, suffix: pd.DataFrame(
+            {"time": [1, 2], "event": [1, None if suffix == ".xls" else 0]}
+        ),
+    )
+
+    homepage = client.get("/")
+    assert b'id="patient-original-example-button"' in homepage.data
+    assert b'id="patient-cleaned-example-button"' in homepage.data
+
+    invalid_sample = client.post(
+        "/api/example/patient-data",
+        json={"session_id": "local-patient-example", "sample": []},
+    )
+    assert invalid_sample.status_code == 400
+
+    original = client.post(
+        "/api/example/patient-data",
+        json={"session_id": "local-patient-example", "sample": "original"},
+    )
+    cleaned = client.post(
+        "/api/example/patient-data",
+        json={"session_id": "local-patient-example", "sample": "cleaned"},
+    )
+
+    assert original.status_code == 200
+    assert original.get_json()["source"] == "本機範例：原始資料（含缺失值）"
+    assert cleaned.status_code == 200
+    assert cleaned.get_json()["source"] == "本機範例：刪除 NA 後資料"
+    assert not DATASETS["local-patient-example"]["event"].isna().any()
 
 
 def test_upload_missing_value_handling_and_csv_download(client):
