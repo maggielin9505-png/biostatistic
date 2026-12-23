@@ -43,6 +43,8 @@ def test_html_homepage_serves_the_site(client):
     assert b'id="tests-auto-button"' in response.data
     assert b'id="correlation-auto-button"' in response.data
     assert b'data-panel="survival-panel"' in response.data
+    assert b'id="run-median-survival"' in response.data
+    assert b'id="export-median-survival-report"' in response.data
     assert b'id="one-sample-values" multiple' in response.data
     assert b'id="paired-t-columns" multiple' in response.data
     assert b'id="two-way-values" multiple' in response.data
@@ -449,6 +451,68 @@ def test_survival_analysis_endpoint_and_report(client):
     assert "類別參照組" in content
     assert "較高的瞬時事件風險" in content
     assert len(document.inline_shapes) == 1
+
+
+def test_median_split_survival_endpoint_and_detailed_docx_report(client):
+    rng = np.random.default_rng(16)
+    sample_count = 120
+    DATASETS["median-survival-session"] = pd.DataFrame(
+        {
+            "Overall Survival (Months)": rng.uniform(2, 60, sample_count),
+            "Overall Survival Status": rng.binomial(1, 0.7, sample_count),
+            "MSLN": np.repeat(np.arange(1, 61), 2),
+        }
+    )
+    response = client.post(
+        "/api/analysis/survival-median-split",
+        json={
+            "session_id": "median-survival-session",
+            "marker": "MSLN",
+            "time": "Overall Survival (Months)",
+            "event": "Overall Survival Status",
+        },
+    )
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["median_split"]["median"] == 30.5
+    assert result["median_split"]["low_n"] == 60
+    assert result["median_split"]["high_n"] == 60
+    assert result["logrank"]["pvalue"] is not None
+    assert result["cox"]["reference_categories"]["MSLN 中位數分群"] == result["median_split"]["low_group"]
+    assert result["cox"]["coefficients"][0]["共變數"] == "高表現 vs 低表現（參考組）"
+    assert result["plot"].startswith("data:image/png;base64,")
+    assert result["forest_plot"].startswith("data:image/png;base64,")
+
+    report = client.post(
+        "/api/report/export",
+        json={
+            "session_id": "median-survival-session",
+            "format": "docx",
+            "title": "MSLN 生統分析交接報告",
+            "source": "本機 Patient.xls",
+            "sections": ["survival"],
+            "results": {
+                "survival": [
+                    {
+                        "name": "MSLN 中位數分群 Overall Survival",
+                        "result": result,
+                    }
+                ]
+            },
+        },
+    )
+    assert report.status_code == 200
+    document = Document(io.BytesIO(report.data))
+    content = "\n".join(paragraph.text for paragraph in document.paragraphs)
+    content += "\n" + "\n".join(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+    assert "中位數切點" in content
+    assert "低表現組樣本數" in content
+    assert "高表現組樣本數" in content
+    assert "Log-Rank" in content
+    assert "高表現 vs 低表現（參考組）" in content
+    assert "HR 95% CI 下限" in content
+    assert "Cox Forest Plot" in content
+    assert len(document.inline_shapes) == 2
 
 
 def test_survival_analysis_rejects_nonbinary_event_state(client):

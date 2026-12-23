@@ -44,6 +44,7 @@ from statistics_utils import (
     independent_t_test,
     kruskal_wallis_test,
     mann_whitney_u_test,
+    median_split_survival_analysis,
     paired_t_test,
     sign_test,
     single_sample_t_test,
@@ -725,6 +726,20 @@ def run_analysis(analysis):
             result["plot"] = survival_plot_data_url(result["km_curves"], time_column)
             return jsonify(json_safe(result))
 
+        if analysis == "survival-median-split":
+            marker_column = required_column(data, body.get("marker"), "表現量欄位")
+            time_column = required_column(data, body.get("time"), "生存時間欄位")
+            event_column = required_column(data, body.get("event"), "事件狀態欄位")
+            result = median_split_survival_analysis(
+                data,
+                marker_column,
+                time_column,
+                event_column,
+            )
+            result["plot"] = survival_plot_data_url(result["km_curves"], time_column)
+            result["forest_plot"] = forest_plot_data_url(result["cox"]["coefficients"])
+            return jsonify(json_safe(result))
+
         if analysis == "t-test":
             alternative = body.get("alternative", "two-sided")
             if alternative not in {"two-sided", "greater", "less"}:
@@ -967,7 +982,9 @@ def survival_plot_data_url(curves, time_column):
         (font for font in ("Microsoft JhengHei", "Noto Sans CJK TC", "DejaVu Sans") if font in installed_fonts),
         "sans-serif",
     )
-    with sns.axes_style("whitegrid"), plt.rc_context({"font.family": font_family, "font.size": 10}):
+    with sns.axes_style("whitegrid"), plt.rc_context(
+        {"font.family": font_family, "font.size": 10, "axes.unicode_minus": False}
+    ):
         figure, axis = plt.subplots(figsize=(8, 5), layout="constrained")
         colors = sns.color_palette("deep", n_colors=len(curves))
         for curve, color in zip(curves, colors):
@@ -1008,6 +1025,56 @@ def survival_plot_data_url(curves, time_column):
             axis.legend(title="組別")
         output = io.BytesIO()
         figure.savefig(output, format="png", dpi=220, bbox_inches="tight")
+        plt.close(figure)
+    return f"data:image/png;base64,{base64.b64encode(output.getvalue()).decode('ascii')}"
+
+
+def forest_plot_data_url(coefficients):
+    if not coefficients:
+        raise ValueError("Forest plot 需要至少一個 Cox 迴歸係數。")
+    installed_fonts = {font.name for font in font_manager.fontManager.ttflist}
+    font_family = next(
+        (font for font in ("Microsoft JhengHei", "Noto Sans CJK TC", "DejaVu Sans") if font in installed_fonts),
+        "sans-serif",
+    )
+    labels = [str(item["共變數"]) for item in coefficients]
+    hazard_ratios = np.asarray([float(item["風險比 HR"]) for item in coefficients])
+    lower = np.asarray([float(item["HR 95% CI 下限"]) for item in coefficients])
+    upper = np.asarray([float(item["HR 95% CI 上限"]) for item in coefficients])
+    if not (
+        np.isfinite(hazard_ratios).all()
+        and np.isfinite(lower).all()
+        and np.isfinite(upper).all()
+        and (hazard_ratios > 0).all()
+        and (lower > 0).all()
+        and (upper > 0).all()
+    ):
+        raise ValueError("Forest plot 的 HR 與信賴區間必須是有限正值。")
+
+    with sns.axes_style("whitegrid"), plt.rc_context(
+        {"font.family": font_family, "font.size": 10, "axes.unicode_minus": False}
+    ):
+        figure, axis = plt.subplots(figsize=(8, max(2.8, 1.15 * len(labels) + 1.5)), layout="constrained")
+        positions = np.arange(len(labels))
+        axis.errorbar(
+            hazard_ratios,
+            positions,
+            xerr=np.vstack([hazard_ratios - lower, upper - hazard_ratios]),
+            fmt="o",
+            color="#586d80",
+            ecolor="#91a2b1",
+            capsize=4,
+            markersize=6,
+        )
+        axis.axvline(1, color="#a45e53", linestyle="--", linewidth=1)
+        axis.set_xscale("log")
+        axis.set_yticks(positions, labels)
+        axis.invert_yaxis()
+        axis.set_xlabel("Hazard Ratio（對數刻度）")
+        axis.set_title("Univariate Cox Regression Forest Plot")
+        axis.grid(axis="x", which="both", alpha=0.25)
+        output = io.BytesIO()
+        figure.savefig(output, format="png", dpi=240, bbox_inches="tight")
         plt.close(figure)
     return f"data:image/png;base64,{base64.b64encode(output.getvalue()).decode('ascii')}"
 
@@ -1477,19 +1544,46 @@ def build_report_blocks(data, selections, results, source):
                 raise ValueError("存活分析結果格式無效。")
             result = analysis["result"]
             name = str(analysis.get("name") or "存活分析")
+            survival_summary = [
+                {"指標": "生存時間欄位", "結果": result.get("time_column")},
+                {"指標": "事件狀態欄位", "結果": result.get("event_column")},
+                {"指標": "分組欄位", "結果": result.get("group_column") or "未分組"},
+                {"指標": "完整樣本數", "結果": result.get("n")},
+                {"指標": "事件數", "結果": result.get("events")},
+                {"指標": "設限數", "結果": result.get("censored")},
+            ]
+            median_split = result.get("median_split")
+            if median_split:
+                survival_summary.extend(
+                    [
+                        *([{"指標": "資料來源", "結果": source}] if source else []),
+                        {"指標": "表現量欄位", "結果": median_split.get("marker_column")},
+                        {"指標": "中位數切點", "結果": median_split.get("median")},
+                        {"指標": "分群規則", "結果": median_split.get("tie_rule")},
+                        {"指標": "低表現組樣本數", "結果": median_split.get("low_n")},
+                        {"指標": "高表現組樣本數", "結果": median_split.get("high_n")},
+                        {"指標": "切點同值數", "結果": median_split.get("ties_at_median")},
+                        {"指標": "排除樣本數", "結果": median_split.get("n_excluded")},
+                    ]
+                )
             blocks.extend(
                 report_table(
                     f"{name}：資料摘要",
-                    [
-                        {"指標": "生存時間欄位", "結果": result.get("time_column")},
-                        {"指標": "事件狀態欄位", "結果": result.get("event_column")},
-                        {"指標": "分組欄位", "結果": result.get("group_column") or "未分組"},
-                        {"指標": "完整樣本數", "結果": result.get("n")},
-                        {"指標": "事件數", "結果": result.get("events")},
-                        {"指標": "設限數", "結果": result.get("censored")},
-                    ],
+                    survival_summary,
                 )
             )
+            if median_split:
+                blocks.append(
+                    report_text(
+                        f"{name}：分析方法",
+                        f"以 {median_split.get('marker_column')} 的全部非缺失數值計算中位數 "
+                        f"{report_value(median_split.get('median'))}；低表現定義為 ≤ 中位數，"
+                        "高表現定義為 > 中位數。Overall Survival 時間依原始欄位記錄，"
+                        "事件編碼為 1＝死亡、0＝設限。分析採表現量、存活時間及事件狀態完整個案；"
+                        "Log-Rank 比較兩組 Kaplan–Meier 曲線；單變項 Cox 僅納入表現量分組，"
+                        "低表現組為參考組，使用 Efron 方法處理 ties。",
+                    )
+                )
             curves = result.get("km_curves", [])
             if not isinstance(curves, list):
                 raise ValueError("Kaplan–Meier 曲線資料格式無效。")
@@ -1500,6 +1594,13 @@ def build_report_blocks(data, selections, results, source):
                     report_table(
                         f"{name}：Kaplan–Meier 曲線（{curve.get('group', '全部')}）",
                         curve["curve"],
+                    )
+                )
+            if median_split:
+                blocks.extend(
+                    report_table(
+                        f"{name}：各表現量組別摘要",
+                        median_split.get("group_summary", []),
                     )
                 )
             logrank = result.get("logrank")
@@ -1533,6 +1634,28 @@ def build_report_blocks(data, selections, results, source):
                         "請同時檢視 95% 信賴區間與 p 值，並另行檢查比例風險假設。",
                     )
                 )
+                if median_split and coefficients:
+                    coefficient = coefficients[0]
+                    hr = coefficient.get("風險比 HR")
+                    pvalue = coefficient.get("p 值")
+                    blocks.append(
+                        report_text(
+                            f"{name}：高表現組相對低表現組",
+                            f"低表現組為參考組。高表現組 HR={report_value(hr)}，"
+                            f"95% CI {report_value(coefficient.get('HR 95% CI 下限'))}–"
+                            f"{report_value(coefficient.get('HR 95% CI 上限'))}，"
+                            f"p={report_value(pvalue)}。HR 大於 1 代表高表現組瞬時死亡風險較高；"
+                            "信賴區間包含 1 時，不支持兩組風險有明確差異。",
+                        )
+                    )
+                if result.get("forest_plot"):
+                    blocks.append(
+                        report_png_block(
+                            f"{name}：Cox Forest Plot",
+                            "點為 HR、橫線為 95% 信賴區間；虛線 HR=1 為無差異參考線。",
+                            result["forest_plot"],
+                        )
+                    )
             if result.get("note"):
                 blocks.append(report_text(f"{name}：注意事項", str(result["note"])))
             blocks.append(

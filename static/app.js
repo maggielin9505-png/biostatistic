@@ -446,6 +446,13 @@
     $("#survival-event").disabled = latestData.event_columns.length === 0;
   }
 
+  function setPreferredOption(selector, preferred) {
+    const select = $(selector);
+    if (Array.from(select.options).some((option) => option.value === preferred)) {
+      select.value = preferred;
+    }
+  }
+
   function populateFields(info) {
     const categorical = info.categorical_columns;
     const numeric = info.numeric_columns;
@@ -490,6 +497,12 @@
     setOptions($("#correlation-columns"), numeric, null, true);
     setOptions($("#chi-square-columns"), categorical, null, true);
     updateSurvivalFields();
+    setOptions($("#survival-median-marker"), numeric, "選擇 mRNA 表現量欄位", true);
+    setOptions($("#survival-median-time"), numeric, "選擇 Overall Survival 時間", true);
+    setOptions($("#survival-median-event"), info.event_columns || [], "選擇 Overall Survival 事件狀態", true);
+    setPreferredOption("#survival-median-marker", "MSLN");
+    setPreferredOption("#survival-median-time", "Overall Survival (Months)");
+    setPreferredOption("#survival-median-event", "Overall Survival Status");
     setOptions($("#chart-x"), numeric.length ? numeric : all, "選擇欄位");
     setOptions($("#chart-y"), numeric, "選擇欄位");
     setOptions($("#chart-hue"), ["不分組", ...categorical], null);
@@ -537,6 +550,8 @@
     latestData = info;
     analysisCache = createAnalysisCache();
     $("#survival-results").replaceChildren();
+    $("#msln-survival-results").replaceChildren();
+    $("#export-median-survival-report").disabled = true;
     renderTemporaryResults();
     $("#data-content").hidden = false;
     $("#export-report").disabled = false;
@@ -1079,7 +1094,7 @@
 
   function renderSurvivalResult(item) {
     const result = item.result;
-    const target = $("#survival-results");
+    const target = result.median_split ? $("#msln-survival-results") : $("#survival-results");
     const section = document.createElement("section");
     section.className = "result-section";
     const heading = document.createElement("h3");
@@ -1093,6 +1108,28 @@
         ["censored", "設限數"],
       ]),
     );
+
+    if (result.median_split) {
+      const split = result.median_split;
+      const splitTable = document.createElement("div");
+      splitTable.className = "table-wrap";
+      section.append(splitTable);
+      renderTable(splitTable, [
+        { 指標: "表現量欄位", 數值: split.marker_column },
+        { 指標: "中位數切點", 數值: split.median },
+        { 指標: "分群規則", 數值: split.tie_rule },
+        { 指標: split.low_group, 數值: split.low_n },
+        { 指標: split.high_group, 數值: split.high_n },
+        { 指標: "中位數同值筆數", 數值: split.ties_at_median },
+        { 指標: "排除樣本數", 數值: split.n_excluded },
+      ], ["指標", "數值"]);
+      if (split.group_summary && split.group_summary.length) {
+        const groupSummary = document.createElement("div");
+        groupSummary.className = "table-wrap";
+        section.append(groupSummary);
+        renderTable(groupSummary, split.group_summary);
+      }
+    }
 
     if (result.logrank) {
       const logrankHeading = document.createElement("h4");
@@ -1164,12 +1201,89 @@
     download.download = "kaplan-meier-survival.png";
     download.textContent = "下載 Kaplan–Meier 圖（PNG）";
     section.append(download);
+    if (result.forest_plot) {
+      const forestHeading = document.createElement("h4");
+      forestHeading.textContent = "Univariate Cox Regression Forest Plot";
+      section.append(forestHeading);
+      const forest = document.createElement("img");
+      forest.className = "survival-plot";
+      forest.alt = "Cox 單變項回歸風險比及 95% 信賴區間森林圖";
+      forest.src = result.forest_plot;
+      section.append(forest);
+      const forestDownload = document.createElement("a");
+      forestDownload.className = "button button-outline";
+      forestDownload.href = result.forest_plot;
+      forestDownload.download = "cox-msln-forest-plot.png";
+      forestDownload.textContent = "下載 Cox Forest Plot（PNG）";
+      section.append(forestDownload);
+    }
     const note = document.createElement("div");
     note.className = "result-note";
     note.textContent = result.note;
     section.append(note);
     target.prepend(section);
   }
+
+  $("#run-median-survival").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const marker = $("#survival-median-marker").value;
+      const time = $("#survival-median-time").value;
+      const eventColumn = $("#survival-median-event").value;
+      if (!marker || !time || !eventColumn) {
+        throw new Error("請選擇 MSLN 表現量、Overall Survival 時間及二元事件欄位。");
+      }
+      const result = await api("/api/analysis/survival-median-split", jsonOptions({
+        session_id: sessionId,
+        marker,
+        time,
+        event: eventColumn,
+      }));
+      const item = {
+        name: `${marker} 中位數分群 Overall Survival（低表現為參考組）`,
+        result,
+        selected: true,
+      };
+      analysisCache.survival.unshift(item);
+      renderSurvivalResult(item);
+      renderTemporaryResults();
+      $("#export-median-survival-report").disabled = false;
+      notify("MSLN 中位數分群、Kaplan–Meier、Log-Rank、單變項 Cox 與 Forest Plot 已完成。", true);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $("#export-median-survival-report").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const item = analysisCache.survival.find((result) => result.result.median_split);
+      if (!item) throw new Error("請先完成 MSLN 中位數分群存活分析。");
+      const report = await api("/api/report/export", jsonOptions({
+        session_id: sessionId,
+        format: "docx",
+        title: "MSLN 中位數分群 Overall Survival 生統分析交接報告",
+        source: latestData.source,
+        sections: ["survival"],
+        results: { survival: [item] },
+      }));
+      const url = URL.createObjectURL(report);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "MSLN_OS_Biostatistics_Handoff_Report.docx";
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notify("MSLN 生統分析 Word 交接報告已下載。", true);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   $("#run-survival").addEventListener("click", async (event) => {
     const button = event.currentTarget;

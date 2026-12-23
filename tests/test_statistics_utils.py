@@ -12,6 +12,7 @@ from statistics_utils import (
     independent_t_test,
     kruskal_wallis_test,
     mann_whitney_u_test,
+    median_split_survival_analysis,
     paired_t_test,
     sign_test,
     single_sample_t_test,
@@ -172,6 +173,31 @@ def test_survival_analysis_requires_binary_event_status():
     data = pd.DataFrame({"time": [1, 2, 3], "event": [1, 2, 0]})
     with pytest.raises(ValueError, match="1（事件發生／死亡）"):
         survival_analysis_test(data, "time", "event")
+
+
+def test_median_split_survival_uses_low_expression_as_cox_reference():
+    rng = np.random.default_rng(16)
+    data = pd.DataFrame(
+        {
+            "time": rng.uniform(2, 60, 120),
+            "event": rng.binomial(1, 0.7, 120),
+            "MSLN": np.repeat(np.arange(1, 61), 2),
+        }
+    )
+    result = median_split_survival_analysis(data, "MSLN", "time", "event")
+
+    assert result["median_split"]["median"] == 30.5
+    assert result["median_split"]["low_n"] == 60
+    assert result["median_split"]["high_n"] == 60
+    assert result["median_split"]["ties_at_median"] == 0
+    assert result["logrank"]["groups"] == [
+        result["median_split"]["low_group"],
+        result["median_split"]["high_group"],
+    ]
+    assert result["cox"]["reference_categories"] == {
+        "MSLN 中位數分群": result["median_split"]["low_group"]
+    }
+    assert result["cox"]["coefficients"][0]["共變數"] == "高表現 vs 低表現（參考組）"
 
 
 def test_chi_square_effect_size_and_categorical_missing_summary():

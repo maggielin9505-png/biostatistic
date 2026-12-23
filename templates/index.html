@@ -303,6 +303,20 @@
         <button id="run-survival" class="button button-primary" type="button">執行存活分析</button>
         <div id="survival-results" class="results"></div>
       </div>
+      <div class="card median-survival-card">
+        <div class="card-heading"><div><h2>表現量中位數分群存活分析</h2><p>Kaplan–Meier 與 Log-Rank 比較兩組；單變項 Cox 以低表現組為參考，並產生 Forest Plot。</p></div></div>
+        <div class="form-grid">
+          <label>mRNA 表現量欄位<select id="survival-median-marker"></select></label>
+          <label>Overall Survival 時間<select id="survival-median-time"></select></label>
+          <label>Overall Survival 事件狀態<select id="survival-median-event"></select><small>1＝死亡事件；0＝設限／存活。</small></label>
+        </div>
+        <div class="result-note">依表現量有效值計算中位數；低表現為 ≤ 中位數，高表現為 &gt; 中位數。分析會排除表現量、生存時間或事件狀態缺失的個案。</div>
+        <div class="button-row">
+          <button id="run-median-survival" class="button button-primary" type="button">執行中位數分群分析</button>
+          <button id="export-median-survival-report" class="button button-outline" type="button" disabled>下載 Word 交接報告</button>
+        </div>
+        <div id="msln-survival-results" class="results"></div>
+      </div>
     </section>
 
     <section id="correlation-panel" class="panel">

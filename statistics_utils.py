@@ -569,7 +569,13 @@ def _cox_regression(observations: pd.DataFrame, covariates: pd.DataFrame) -> dic
         design[column] = pd.to_numeric(design[column], errors="coerce")
     if categorical:
         for column in categorical:
-            levels = list(pd.unique(design[column]))
+            levels = (
+                list(design[column].cat.categories)
+                if isinstance(design[column].dtype, pd.CategoricalDtype)
+                else list(pd.unique(design[column]))
+            )
+            observed_levels = set(pd.unique(design[column].dropna()))
+            levels = [level for level in levels if level in observed_levels]
             if len(levels) < 2:
                 raise ValueError(f"Cox 類別共變數「{column}」至少需要兩個有效類別。")
             reference_categories[column] = str(levels[0])
@@ -685,7 +691,13 @@ def survival_analysis_test(
         raise ValueError("生存時間與事件狀態至少需要一筆完整資料。")
 
     if group_column:
-        group_values = list(pd.unique(observations["group"]))
+        group_values = (
+            list(observations["group"].cat.categories)
+            if isinstance(observations["group"].dtype, pd.CategoricalDtype)
+            else list(pd.unique(observations["group"]))
+        )
+        observed_groups = set(pd.unique(observations["group"].dropna()))
+        group_values = [value for value in group_values if value in observed_groups]
         if len(group_values) > 20:
             raise ValueError("存活曲線分組最多支援 20 個組別。")
     else:
@@ -720,6 +732,83 @@ def survival_analysis_test(
         "cox": cox,
         "note": "事件狀態採 1=事件發生／死亡、0=設限。Cox 模型使用 Efron ties；比例風險假設需另行檢查。",
     }
+
+
+def median_split_survival_analysis(
+    data: pd.DataFrame,
+    marker_column: str,
+    time_column: str,
+    event_column: str,
+) -> dict:
+    if marker_column not in data.columns:
+        raise ValueError("表現量欄位不存在於資料中。")
+    if not pd.api.types.is_numeric_dtype(data[marker_column]):
+        raise ValueError("表現量欄位必須是數值欄位。")
+
+    marker = pd.to_numeric(data[marker_column], errors="coerce")
+    if not np.isfinite(marker.dropna().to_numpy(dtype=float)).all():
+        raise ValueError("表現量欄位不得包含無限值。")
+    median = float(marker.median())
+    if not math.isfinite(median):
+        raise ValueError("表現量欄位沒有可用的數值。")
+
+    group_column = f"{marker_column} 中位數分群"
+    low_label = "低表現組"
+    high_label = "高表現組"
+    analysis_data = data[[time_column, event_column]].copy()
+    analysis_data[marker_column] = marker
+    analysis_data = analysis_data.dropna(subset=[time_column, event_column, marker_column])
+    analysis_data[group_column] = pd.Categorical(
+        np.where(analysis_data[marker_column] <= median, low_label, high_label),
+        categories=[low_label, high_label],
+        ordered=True,
+    )
+    group_counts = analysis_data[group_column].value_counts(sort=False)
+    if len(group_counts) != 2 or (group_counts == 0).any():
+        raise ValueError("表現量無法分成兩個有效組別，請檢查數值分布。")
+
+    result = survival_analysis_test(
+        analysis_data,
+        time_column,
+        event_column,
+        group_column,
+        [group_column],
+    )
+    group_summary = []
+    event_values = pd.to_numeric(analysis_data[event_column], errors="coerce")
+    for label in (low_label, high_label):
+        group_mask = analysis_data[group_column] == label
+        subset = analysis_data[group_mask]
+        curve = next(item for item in result["km_curves"] if item["group"] == label)
+        median_survival = next(
+            (point["時間"] for point in curve["curve"] if point["存活率"] <= 0.5),
+            None,
+        )
+        group_summary.append(
+            {
+                "表現量組別": label,
+                "樣本數": int(len(subset)),
+                "死亡事件數": int((event_values[group_mask] == 1).sum()),
+                "設限數": int((event_values[group_mask] == 0).sum()),
+                "KM 中位 OS（時間單位同原欄位）": median_survival,
+            }
+        )
+    for coefficient in result["cox"]["coefficients"]:
+        coefficient["共變數"] = f"高表現 vs 低表現（參考組）"
+    result["median_split"] = {
+        "marker_column": marker_column,
+        "median": median,
+        "low_group": low_label,
+        "high_group": high_label,
+        "low_n": int(group_counts.iloc[0]),
+        "high_n": int(group_counts.iloc[1]),
+        "n_with_marker": int(marker.notna().sum()),
+        "n_excluded": int(len(data) - len(analysis_data)),
+        "tie_rule": "低表現 ≤ 中位數；高表現 > 中位數",
+        "ties_at_median": int((marker == median).sum()),
+        "group_summary": group_summary,
+    }
+    return result
 
 
 def cramers_v(chi_square: float, observed: np.ndarray) -> float:
